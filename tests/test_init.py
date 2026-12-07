@@ -374,7 +374,11 @@ async def test_actions(
 
 
 async def test_icmp(
-    hass: HomeAssistant, projector: FakeProjector, icmp: FakeIcmp, hass_storage: dict[str, Any]
+    hass: HomeAssistant,
+    projector: FakeProjector,
+    icmp: FakeIcmp,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """With an ICMP the player gets its own device, linked to the projector."""
     entry = MockConfigEntry(
@@ -382,6 +386,8 @@ async def test_icmp(
     )
     await _setup(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
+    # Home Assistant 2026.12 logs dictionary-style use of DeviceInfo as deprecated.
+    assert "device infos are dataclasses" not in caplog.text
 
     registry = dr.async_get(hass)
     projector_device = registry.async_get_device_by_identifier((DOMAIN, ENTRY_ID), ENTRY_ID)

@@ -41,7 +41,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import BarcoCoordinator, async_remove_unsupported_entities, storage_key
-from .entity import projector_device_info
+from .entity import projector_device_fields
 from .icmp import IcmpClient
 from .protocol import BarcoClient, BarcoProjector
 
@@ -160,7 +160,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BarcoConfigEntry) -> boo
     # Register the projector before the platforms add entities, so the media
     # block can be linked to it by device id.
     device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **projector_device_info(entry)
+        config_entry_id=entry.entry_id, **projector_device_fields(entry)
     )
     entry.runtime_data.projector_device_id = device.id
 
