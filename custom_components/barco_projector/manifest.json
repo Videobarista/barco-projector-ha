@@ -8,10 +8,21 @@
   "dependencies": [
     "network"
   ],
+  "dhcp": [
+    {
+      "macaddress": "000D0A*"
+    },
+    {
+      "macaddress": "0004A5*"
+    },
+    {
+      "registered_devices": true
+    }
+  ],
   "documentation": "https://github.com/Videobarista/barco-projector-ha",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Videobarista/barco-projector-ha/issues",
   "requirements": [],
-  "version": "1.3.1"
+  "version": "1.4.0"
 }

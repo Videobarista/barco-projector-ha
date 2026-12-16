@@ -71,7 +71,11 @@ does not guess.
 | Dowser position | `sensor` | `closed`, `open` or `undetermined` |
 | Errors, Warnings, Notifications | `sensor` | Series 2 only |
 | Last seen | `sensor` | Timestamp of the last successful poll. **Disabled by default**: it changes on every poll, so enabled it stores a new state in the recorder every 30 seconds |
+| IP address | `sensor` | The address Home Assistant reaches the projector on. Stays available while the projector is off |
 | Lens focus / zoom / shift | `button` | Eight buttons, one step per press |
+
+The device page shows the projector's MAC address once it is known; see
+[Finding projectors](#finding-projectors).
 
 **ICMP - Automation over IP, TCP 43748**
 
@@ -137,14 +141,41 @@ actions:
 Manual install: copy `custom_components/barco_projector` into your `config/custom_components`
 folder and restart.
 
-## Configuration
+## Finding projectors
 
-When you add the integration it first sends a UDP discovery broadcast and lists the
-projectors that answer, with their model and hostname. Pick one and the address is filled
-in for you, and the model is stored so the device page shows "DP2K-6E" rather than a
-generic name. Nothing answering is not an error: the flow drops straight through to manual
-entry. Entries created before discovery existed can pick the model up by opening the
-integration options and saving.
+Projectors are found in three ways. Each one only *offers* the projector: you confirm the
+name and address on the usual form before anything is added.
+
+- **When you add the integration**, it sends a UDP discovery broadcast and lists the
+  projectors that answer, with their model and hostname. Pick one and the address is filled
+  in. Nothing answering is not an error: the form drops straight through to manual entry.
+- **Through DHCP**, Home Assistant recognises Barco network cards by their MAC address
+  (`00:0D:0A` and `00:04:A5`) and shows the projector under *Discovered* in
+  Settings -> Devices & services, without anything installed yet. Barco uses the
+  `00:04:A5` range for other products too, such as ClickShare, so a device is only offered
+  when it answers the projector protocol. A projector with a fixed IP address sends no DHCP
+  requests and may not be seen this way.
+- **In the background**, once at least one projector is set up, the discovery broadcast is
+  repeated every 15 minutes, so projectors added to the network later appear under
+  *Discovered* as well.
+
+A projector you do not want can be ignored from the *Discovered* card; it is not offered
+again. When a projector that is already set up turns up on a new IP address with the same
+MAC address, it got a new address from DHCP: the entry follows it, after checking that the
+projector answers there. An address entered as a hostname is never replaced.
+
+The model is stored when discovery finds it, so the device page shows "DP2K-6E" rather than
+a generic name. Entries created before discovery existed can pick the model up by opening
+the integration options and saving.
+
+The MAC address is shown on the device page once it is known. It comes from DHCP, from the
+discovery answer of a series 1 projector, or from the ARP cache of the Home Assistant host
+after the first successful poll (series 2 projectors leave it out of their discovery
+answer, and the protocol cannot read it). The ARP cache only holds devices in the same
+network segment, and is only read on Linux, so behind a router or on other systems the
+device simply shows no MAC address.
+
+## Configuration
 
 - **Host**: IP address of the projector controller. On series 1 projectors this is the main
   controller address, not the Texas Instruments front end.
@@ -166,8 +197,9 @@ integration options and saving.
   dowser command the integration re-polls at 2, 10, 30 and 60 seconds.
 - Series 2 projectors close an idle socket after 15 minutes. The client reconnects
   transparently, so keep the poll interval well below that.
-- Discovery is a broadcast to port 0xA001, so it does not cross VLANs or reach a projector
-  behind a router. On a segmented network, enter the address by hand.
+- Discovery is a broadcast to port 0xA001, and DHCP requests stay in their own segment too,
+  so neither crosses VLANs or reaches a projector behind a router. On a segmented network,
+  enter the address by hand.
 - A projector stops answering for several seconds while the lamp ignites. The read timeout
   is 15 seconds and a timed-out request is retried once on a fresh connection.
 - Barco's documentation contains one example frame with a miscalculated checksum (lamp write
@@ -189,14 +221,22 @@ What the integration itself does:
   Anything else is refused with an error instead of being altered on the way out.
 - **Answers are treated as untrusted.** Frames are capped at 64 KiB with a 15 second timeout,
   names from the projector are cleaned and capped, the macro list holds at most 32 entries, and
-  discovery answers use the sender's address, at most 16 of them.
+  discovery answers use the sender's address, at most 16 of them. A MAC address must be
+  exactly six bytes or it is dropped.
+- **Discovery only offers.** A discovered projector is shown under *Discovered*; nothing is
+  added until you confirm it. A device found through DHCP must answer the projector protocol
+  before it is offered, and an entry only follows a new IP address after the projector
+  answers there. A MAC address claimed in a discovery answer never moves an entry.
 - **No flooding.** One request at a time, as Barco requires, at least 100 ms between commands,
   and at most two connection attempts per poll while the projector is off.
 - **No open ports.** The integration listens on nothing, apart from a random UDP port for the
-  2.5 seconds of a discovery broadcast while you fill in the setup form.
+  2.5 seconds of a discovery broadcast: while you fill in the setup form, and every 15 minutes
+  in the background once a projector is set up. Reading the MAC address from the ARP cache
+  sends nothing to the projector.
 - **No secrets, no dependencies.** The protocols have no credentials to store, and the
   integration uses only the Python standard library and Home Assistant.
-- **Private details stay out of diagnostics.** The projector's address and name are redacted.
+- **Private details stay out of diagnostics.** The projector's address, MAC address and name
+  are redacted.
 
 The `send_raw` and `send_automation` actions can send any command the projector or the ICMP
 knows, including settings. Every Home Assistant user who can run actions can use them.
@@ -207,6 +247,7 @@ Suggested firewall rules for the projector's network segment:
 | --- | --- | --- | --- |
 | Home Assistant | projector | TCP 43728 (series 1: 43680) | allow |
 | Home Assistant | ICMP | TCP 43748 | allow, only when the ICMP option is used |
+| Home Assistant | projector segment | UDP 40961 (broadcast) | allow for discovery, or block and enter addresses by hand |
 | Management laptop | projector | as needed | allow, or only during maintenance |
 | Projector segment | internet, other segments | any | block (replies to allowed traffic still flow) |
 | Everything else | projector segment | any | block |

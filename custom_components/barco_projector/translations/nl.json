@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "pick": {
         "title": "Barco-projectoren gevonden",
@@ -46,7 +47,9 @@
       "invalid_host": "Vul alleen een IP-adres of hostnaam in, zonder http://, poort of pad."
     },
     "abort": {
-      "already_configured": "Deze projector is al geconfigureerd."
+      "already_configured": "Deze projector is al geconfigureerd.",
+      "already_in_progress": "Deze projector wordt al ingesteld.",
+      "not_barco_projector": "Dit apparaat antwoordt niet op het Barco-projectorprotocol. Barco gebruikt dezelfde netwerkadressen ook voor andere producten, zoals ClickShare."
     }
   },
   "options": {
@@ -118,6 +121,9 @@
       },
       "last_seen": {
         "name": "Laatst gezien"
+      },
+      "ip_address": {
+        "name": "IP-adres"
       }
     },
     "switch": {

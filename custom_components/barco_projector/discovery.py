@@ -5,14 +5,19 @@ an array of NULL terminated key=value strings: hostname, ip-address,
 mac-address and type. Series 1 DP90 and DP100 leave out the type, series 2
 projectors leave out the MAC address.
 
+The broadcast is sent when a projector is added, and repeated in the background
+every 15 minutes once at least one projector is set up, so projectors that join
+the network later are offered as discovered devices.
+
 Discovery is best effort. A broadcast does not always reach another VLAN, and
 some container setups block it entirely, so every failure here is logged at
 debug level and the caller falls back to manual entry.
 
 Anyone on the network can answer a broadcast, so the answers are treated as
 untrusted: the address is taken from the sender rather than from the answer,
-text fields are cleaned and capped, and only a limited number of answers is
-kept. The user still confirms the address, and it is tested before saving.
+text fields are cleaned and capped, a MAC address must be exactly six bytes,
+and only a limited number of answers is kept. A discovered projector is only
+offered: the user confirms the address, and it is tested before saving.
 """
 
 from __future__ import annotations
@@ -22,10 +27,13 @@ from dataclasses import dataclass
 import logging
 import socket
 
+from homeassistant.const import CONF_HOST, CONF_MAC, CONF_MODEL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
+from .const import DISCOVERY_HOSTNAME
 from .protocol import clean_text
+from .validation import normalise_mac
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +53,7 @@ class DiscoveredProjector:
     host: str
     hostname: str | None = None
     model: str | None = None
+    mac: str | None = None
 
     @property
     def label(self) -> str:
@@ -54,19 +63,33 @@ class DiscoveredProjector:
             label += f" ({self.hostname})"
         return label
 
+    def discovery_data(self) -> dict[str, str]:
+        """Return the data a discovery flow for this projector starts with."""
+        data = {CONF_HOST: self.host}
+        if self.model:
+            data[CONF_MODEL] = self.model
+        if self.hostname:
+            data[DISCOVERY_HOSTNAME] = self.hostname
+        if self.mac:
+            data[CONF_MAC] = self.mac
+        return data
+
 
 def parse_answer(data: bytes) -> dict[str, str]:
     """Return the key=value pairs of an answer, with cleaned and capped values.
 
-    The MAC address is left out: nothing uses it, so it is not kept or logged.
+    Only series 1 projectors send their MAC address. It is kept in the usual
+    lowercase form when it is a valid address, and dropped otherwise.
     """
     values: dict[str, str] = {}
     for part in data.split(b"\x00"):
         key, separator, value = part.decode("ascii", errors="replace").partition("=")
         key = key.strip().lower()
-        if not separator or key not in ("hostname", "ip-address", "type"):
+        if not separator or key not in ("hostname", "ip-address", "mac-address", "type"):
             continue
         cleaned = clean_text(value, MAX_FIELD_LENGTH)
+        if cleaned is not None and key == "mac-address":
+            cleaned = normalise_mac(cleaned)
         if cleaned is not None:
             values[key] = cleaned
     return values
@@ -96,6 +119,7 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
             host=host,
             hostname=values.get("hostname"),
             model=values.get("type"),
+            mac=values.get("mac-address"),
         )
         _LOGGER.debug("Discovery answer from %s (model %s)", host, values.get("type"))
 
@@ -122,7 +146,7 @@ async def async_discover(
     """Broadcast a discovery request and return the projectors that answer.
 
     The socket listens on a random port for ``timeout`` seconds and is then
-    closed; the integration keeps no port open outside a configuration form.
+    closed; no port stays open between broadcasts.
     """
     found: dict[str, DiscoveredProjector] = {}
     loop = asyncio.get_running_loop()

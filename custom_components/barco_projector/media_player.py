@@ -53,14 +53,16 @@ class BarcoProjectorMediaPlayer(BarcoProjectorEntity, MediaPlayerEntity):
 
     @property
     def state(self) -> MediaPlayerState | None:
-        """Return on when the light source is running."""
+        """Return on when the light source is running.
+
+        A projector in sleep mode is off as well; the sleep mode switch tells the
+        two apart. Home Assistant 2026.12 removed the media player standby state.
+        """
         lamp = self.coordinator.data.lamp
         if lamp is None:
             return None
         if lamp:
             return MediaPlayerState.ON
-        if self.coordinator.data.sleep:
-            return MediaPlayerState.STANDBY
         return MediaPlayerState.OFF
 
     @property

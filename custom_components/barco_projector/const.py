@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "barco_projector"
@@ -46,6 +47,12 @@ REQUEST_REFRESH_COOLDOWN: Final = 1.0
 
 # What the projector reported on an earlier run, kept between restarts.
 STORAGE_VERSION: Final = 1
+
+# How often the discovery broadcast is repeated in the background, once at least one
+# projector is set up, to offer projectors that were added to the network later.
+DISCOVERY_INTERVAL: Final = timedelta(minutes=15)
+# Key of the hostname in the data of a discovery flow.
+DISCOVERY_HOSTNAME: Final = "hostname"
 
 # Optional read commands, and the entities that only exist when they are answered.
 CAPABILITY_LAST_MACRO: Final = "last_macro"

@@ -2,31 +2,40 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.barco_projector.const import DOMAIN
+from custom_components.barco_projector.const import DISCOVERY_INTERVAL, DOMAIN
 from custom_components.barco_projector.coordinator import storage_key
 from custom_components.barco_projector.diagnostics import async_get_config_entry_diagnostics
+from custom_components.barco_projector.discovery import DiscoveredProjector
 from homeassistant.components.diagnostics import REDACTED
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    CONF_MAC,
     CONF_MODEL,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityCategory,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     ENTRY_ID,
+    HOST,
     ICMP_ENTRY_DATA,
+    MAC,
     MACROS,
+    PORT,
     FakeIcmp,
     FakeProjector,
     stored_capabilities,
@@ -138,6 +147,17 @@ async def test_sleep_mode_when_supported(
         blocking=True,
     )
     projector.async_set_sleep.assert_awaited_once_with(True)
+
+
+async def test_asleep_projector_is_off(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A projector in sleep mode is off; the sleep switch tells it apart."""
+    projector.sleep_supported = True
+    projector.asleep = True
+    await _setup(hass, mock_config_entry)
+    assert _state(hass, "media_player", "projector") == STATE_OFF
+    assert _state(hass, "switch", "sleep") == STATE_ON
 
 
 async def test_sleep_mode_not_supported(
@@ -543,3 +563,132 @@ async def test_diagnostics_are_redacted(
     assert data["name"] == REDACTED
     assert data["port"] == 43728
     assert diagnostics["coordinator"]["data"]["macros"] == MACROS
+
+
+def _projector_device(hass: HomeAssistant) -> dr.DeviceEntry:
+    """Return the device of the projector."""
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, ENTRY_ID), ENTRY_ID)
+    assert device is not None
+    return device
+
+
+async def test_ip_address_sensor(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """The address of the projector is shown, also while it is switched off."""
+    await _setup(hass, mock_config_entry)
+    entity_id = _entity_id(hass, "sensor", "ip_address")
+    registry_entry = er.async_get(hass).async_get(entity_id)
+    assert registry_entry is not None
+    assert registry_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert _state(hass, "sensor", "ip_address") == HOST
+
+    projector.online = False
+    await _refresh(hass, mock_config_entry)
+    assert _state(hass, "sensor", "ip_address") == HOST
+
+
+async def test_mac_address_on_device(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A known MAC address is shown on the device page."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert (dr.CONNECTION_NETWORK_MAC, MAC) in _projector_device(hass).connections
+
+
+async def test_mac_address_learned(
+    hass: HomeAssistant,
+    projector: FakeProjector,
+    mock_config_entry: MockConfigEntry,
+    background_lookups: SimpleNamespace,
+) -> None:
+    """The MAC address is read from the ARP cache once, without a reload."""
+    background_lookups.lookup_mac.return_value = MAC
+    with patch.object(hass.config_entries, "async_reload") as reload:
+        await _setup(hass, mock_config_entry)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    background_lookups.lookup_mac.assert_awaited_once_with(hass, HOST)
+    assert mock_config_entry.data[CONF_MAC] == MAC
+    assert (dr.CONNECTION_NETWORK_MAC, MAC) in _projector_device(hass).connections
+    reload.assert_not_called()
+
+    await _refresh(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    background_lookups.lookup_mac.assert_awaited_once()
+
+
+async def test_mac_address_lookup_waits_for_projector(
+    hass: HomeAssistant,
+    projector: FakeProjector,
+    mock_config_entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+    background_lookups: SimpleNamespace,
+) -> None:
+    """A projector that is off at start is looked up once it answers."""
+    stored_capabilities(hass_storage, macros=MACROS, unsupported=["sleep"])
+    projector.online = False
+    await _setup(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    background_lookups.lookup_mac.assert_not_awaited()
+
+    projector.online = True
+    await _refresh(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    background_lookups.lookup_mac.assert_awaited_once_with(hass, HOST)
+
+
+async def test_settings_change_reloads(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A changed setting still reloads the entry."""
+    await _setup(hass, mock_config_entry)
+    with patch.object(hass.config_entries, "async_reload") as reload:
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, "port": 43680}
+        )
+        await hass.async_block_till_done()
+    reload.assert_called_once_with(ENTRY_ID)
+
+
+async def test_background_discovery(
+    hass: HomeAssistant,
+    projector: FakeProjector,
+    mock_config_entry: MockConfigEntry,
+    background_lookups: SimpleNamespace,
+) -> None:
+    """New projectors are offered as discovered; configured ones are not."""
+    background_lookups.discover.return_value = [
+        DiscoveredProjector(host=HOST, model="DP2K-6E"),
+        DiscoveredProjector(host="192.0.2.30", model="DP2K-10S"),
+    ]
+    await _setup(hass, mock_config_entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_INTEGRATION_DISCOVERY
+    assert flows[0]["context"]["unique_id"] == f"192.0.2.30:{PORT}"
+
+    # The broadcast is repeated, without offering the same projector twice.
+    async_fire_time_changed(hass, dt_util.utcnow() + DISCOVERY_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert background_lookups.discover.await_count == 2
+    assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
+
+
+async def test_diagnostics_redact_mac_address(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """Diagnostics leave out the MAC address."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    diagnostics = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+    assert diagnostics["entry"]["data"][CONF_MAC] == REDACTED

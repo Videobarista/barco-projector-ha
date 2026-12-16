@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import CONF_HOST, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -92,6 +92,7 @@ async def async_setup_entry(
         if description.supported_key not in coordinator.unsupported
     ]
     entities.append(BarcoLastSeenSensor(coordinator, entry))
+    entities.append(BarcoAddressSensor(coordinator, entry))
     async_add_entities(entities)
 
 
@@ -143,3 +144,26 @@ class BarcoLastSeenSensor(BarcoProjectorEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         """Return the timestamp of the last successful poll."""
         return self.coordinator.last_seen
+
+
+class BarcoAddressSensor(BarcoProjectorEntity, SensorEntity):
+    """The IP address (or hostname) Home Assistant reaches the projector on.
+
+    The device page has no field for an IP address, so it is shown here. It only
+    changes when the address is changed, so it costs the recorder nothing.
+    """
+
+    _attr_translation_key = "ip_address"
+    _attr_icon = "mdi:ip-network"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: BarcoCoordinator, entry) -> None:
+        """Initialise the sensor."""
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_ip_address"
+        self._attr_native_value = entry.data[CONF_HOST]
+
+    @property
+    def available(self) -> bool:
+        """Stay available, as the address is most useful when the projector is not."""
+        return True

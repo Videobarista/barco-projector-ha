@@ -12,7 +12,14 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MODEL, CONF_NAME, CONF_PORT
+from homeassistant.const import (
+    CONF_DEVICE,
+    CONF_HOST,
+    CONF_MAC,
+    CONF_MODEL,
+    CONF_NAME,
+    CONF_PORT,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     NumberSelector,
@@ -24,6 +31,8 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
     TextSelector,
 )
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+from homeassistant.helpers.typing import DiscoveryInfoType
 
 from .const import (
     CONF_MEDIA_BLOCK,
@@ -34,17 +43,19 @@ from .const import (
     DEFAULT_NAME,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
+    DISCOVERY_HOSTNAME,
     DOMAIN,
     MANUAL_ENTRY,
     MAX_SCAN_INTERVAL,
     MEDIA_BLOCK_ICMP,
     MEDIA_BLOCK_NONE,
     MIN_SCAN_INTERVAL,
+    PORT_SERIES_1,
 )
-from .discovery import DiscoveredProjector, async_discover, async_discover_model
+from .discovery import MAX_FIELD_LENGTH, DiscoveredProjector, async_discover, async_discover_model
 from .icmp import IcmpClient, IcmpError
-from .protocol import BarcoClient, BarcoError, BarcoProjector
-from .validation import is_valid_host
+from .protocol import BarcoClient, BarcoError, BarcoProjector, clean_text
+from .validation import is_ip_address, is_valid_host, normalise_mac
 
 MEDIA_BLOCK_OPTIONS = [MEDIA_BLOCK_NONE, MEDIA_BLOCK_ICMP]
 
@@ -102,6 +113,17 @@ async def _async_test_projector(host: str, port: int) -> str | None:
     return None
 
 
+async def _async_find_port(host: str) -> int | None:
+    """Return the control port the projector at ``host`` answers on, if any.
+
+    Series 2 is tried first, as it is by far the most common.
+    """
+    for port in (DEFAULT_PORT, PORT_SERIES_1):
+        if await _async_test_projector(host, port) is None:
+            return port
+    return None
+
+
 async def _async_test_icmp(host: str, port: int) -> str | None:
     """Return an error key when the ICMP cannot be reached."""
     client = IcmpClient(host=host, port=port, timeout=6.0)
@@ -124,18 +146,125 @@ class BarcoConfigFlow(ConfigFlow, domain=DOMAIN):
         self._data: dict[str, Any] = {}
         self._discovered: list[DiscoveredProjector] = []
         self._selected: DiscoveredProjector | None = None
+        self._port = DEFAULT_PORT
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Look for projectors on the network before asking anything."""
-        configured = {
-            entry.data.get(CONF_HOST) for entry in self._async_current_entries(include_ignore=False)
-        }
+        entries = self._async_current_entries(include_ignore=False)
+        configured_hosts = {entry.data.get(CONF_HOST) for entry in entries}
+        configured_macs = {entry.data[CONF_MAC] for entry in entries if entry.data.get(CONF_MAC)}
         self._discovered = [
-            item for item in await async_discover(self.hass) if item.host not in configured
+            item
+            for item in await async_discover(self.hass)
+            if item.host not in configured_hosts and item.mac not in configured_macs
         ]
         if self._discovered:
             return await self.async_step_pick()
         return await self.async_step_manual()
+
+    async def async_step_dhcp(self, discovery_info: DhcpServiceInfo) -> ConfigFlowResult:
+        """Handle a device Home Assistant saw on the network with a Barco MAC address.
+
+        Barco also uses these MAC addresses for other products, such as ClickShare,
+        so the device is only offered when it answers the projector protocol.
+        """
+        return await self._async_step_discovered(
+            discovery_info.ip,
+            mac=normalise_mac(discovery_info.macaddress),
+            hostname=clean_text(discovery_info.hostname, MAX_FIELD_LENGTH),
+            verify=True,
+        )
+
+    async def async_step_integration_discovery(
+        self, discovery_info: DiscoveryInfoType
+    ) -> ConfigFlowResult:
+        """Handle a projector that answered the background discovery broadcast."""
+        mac = discovery_info.get(CONF_MAC)
+        return await self._async_step_discovered(
+            str(discovery_info[CONF_HOST]),
+            mac=normalise_mac(mac) if mac else None,
+            hostname=discovery_info.get(DISCOVERY_HOSTNAME),
+            model=discovery_info.get(CONF_MODEL),
+            verify=False,
+        )
+
+    async def _async_step_discovered(
+        self,
+        host: str,
+        *,
+        mac: str | None,
+        hostname: str | None = None,
+        model: str | None = None,
+        verify: bool,
+    ) -> ConfigFlowResult:
+        """Offer a discovered projector, unless it is set up already.
+
+        ``verify`` means the device has not proven to be a projector yet, so it has
+        to answer the projector protocol before it is offered. The form that
+        follows is the manual one, filled in with what was found, so the user
+        confirms the projector before it is added.
+        """
+        if not is_valid_host(host):
+            return self.async_abort(reason="not_barco_projector")
+        if (entry := self._async_configured_entry(host, mac)) is not None:
+            await self._async_update_configured(entry, host, mac, follow=verify)
+            return self.async_abort(reason="already_configured")
+
+        await self.async_set_unique_id(f"{host}:{DEFAULT_PORT}")
+        self._abort_if_unique_id_configured()
+        if verify:
+            port = await _async_find_port(host)
+            if port is None:
+                return self.async_abort(reason="not_barco_projector")
+            if port != DEFAULT_PORT:
+                await self.async_set_unique_id(f"{host}:{port}")
+                self._abort_if_unique_id_configured()
+            self._port = port
+            model = model or await async_discover_model(self.hass, host)
+
+        self._selected = DiscoveredProjector(host=host, hostname=hostname, model=model, mac=mac)
+        self._discovered = [self._selected]
+        self.context["title_placeholders"] = {"name": self._selected.label}
+        return await self.async_step_manual()
+
+    @callback
+    def _async_configured_entry(self, host: str, mac: str | None) -> ConfigEntry | None:
+        """Return the entry of a projector with this MAC address or IP address."""
+        entries = self._async_current_entries(include_ignore=False)
+        if mac:
+            for entry in entries:
+                if entry.data.get(CONF_MAC) == mac:
+                    return entry
+        for entry in entries:
+            if entry.data.get(CONF_HOST) == host:
+                return entry
+        return None
+
+    async def _async_update_configured(
+        self, entry: ConfigEntry, host: str, mac: str | None, *, follow: bool
+    ) -> None:
+        """Bring a configured projector up to date with what was discovered.
+
+        A projector that did not know its MAC address learns it. One that shows up
+        with its MAC address on a new IP address got a new address from DHCP, and
+        its entry follows it when ``follow`` is set and the new address answers the
+        projector protocol. A hostname entered by the user is never replaced.
+        """
+        current = entry.data.get(CONF_HOST)
+        if current == host:
+            if mac and not entry.data.get(CONF_MAC):
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_MAC: mac}
+                )
+            return
+        if not follow or not current or not is_ip_address(current):
+            return
+        port = int(entry.data.get(CONF_PORT, DEFAULT_PORT))
+        if await _async_test_projector(host, port) is not None:
+            return
+        self.hass.config_entries.async_update_entry(
+            entry, unique_id=f"{host}:{port}", data={**entry.data, CONF_HOST: host}
+        )
 
     async def async_step_pick(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Let the user pick one of the discovered projectors."""
@@ -177,9 +306,11 @@ class BarcoConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_PORT: port,
                     CONF_MEDIA_BLOCK: user_input[CONF_MEDIA_BLOCK],
                 }
-                model = self._model_for(host)
-                if model:
-                    self._data[CONF_MODEL] = model
+                if found := self._found_at(host):
+                    if found.model:
+                        self._data[CONF_MODEL] = found.model
+                    if found.mac:
+                        self._data[CONF_MAC] = found.mac
                 if user_input[CONF_MEDIA_BLOCK] == MEDIA_BLOCK_ICMP:
                     return await self.async_step_media_block()
                 return self.async_create_entry(title=user_input[CONF_NAME], data=self._data)
@@ -220,13 +351,14 @@ class BarcoConfigFlow(ConfigFlow, domain=DOMAIN):
         return {
             CONF_NAME: self._selected.model or self._selected.hostname or DEFAULT_NAME,
             CONF_HOST: self._selected.host,
+            CONF_PORT: self._port,
         }
 
-    def _model_for(self, host: str) -> str | None:
-        """Return the discovered model for this address, if any."""
+    def _found_at(self, host: str) -> DiscoveredProjector | None:
+        """Return what discovery found at this address, if anything."""
         for item in self._discovered:
-            if item.host == host and item.model:
-                return item.model
+            if item.host == host:
+                return item
         return None
 
     @staticmethod

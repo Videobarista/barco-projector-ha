@@ -18,14 +18,29 @@ from custom_components.barco_projector.const import (
     MANUAL_ENTRY,
     MEDIA_BLOCK_ICMP,
     MEDIA_BLOCK_NONE,
+    PORT_SERIES_1,
 )
 from custom_components.barco_projector.discovery import DiscoveredProjector
-from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
-from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MODEL, CONF_NAME, CONF_PORT
+from homeassistant.config_entries import (
+    SOURCE_DHCP,
+    SOURCE_IGNORE,
+    SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
+    ConfigFlowResult,
+)
+from homeassistant.const import (
+    CONF_DEVICE,
+    CONF_HOST,
+    CONF_MAC,
+    CONF_MODEL,
+    CONF_NAME,
+    CONF_PORT,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .conftest import ENTRY_DATA, HOST, PORT, FakeIcmp, FakeProjector
+from .conftest import ENTRY_DATA, HOST, MAC, PORT, FakeIcmp, FakeProjector
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry", "mock_discovery")
 
@@ -52,6 +67,29 @@ def _default(result: ConfigFlowResult, key: str) -> Any:
 async def _start(hass: HomeAssistant) -> ConfigFlowResult:
     """Open the user step."""
     return await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+
+
+def _dhcp_info(ip: str = HOST) -> DhcpServiceInfo:
+    """Return what Home Assistant reports for a device with a Barco MAC address."""
+    return DhcpServiceInfo(ip=ip, hostname="dp2k-6e", macaddress=MAC.replace(":", ""))
+
+
+async def _dhcp(hass: HomeAssistant, ip: str = HOST) -> ConfigFlowResult:
+    """Start a flow the way DHCP discovery does."""
+    return await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=_dhcp_info(ip)
+    )
+
+
+async def _integration_discovery(
+    hass: HomeAssistant, projector: DiscoveredProjector = DISCOVERED
+) -> ConfigFlowResult:
+    """Start a flow the way the background discovery broadcast does."""
+    return await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_INTEGRATION_DISCOVERY},
+        data=projector.discovery_data(),
+    )
 
 
 async def test_manual_flow(hass: HomeAssistant, projector: FakeProjector) -> None:
@@ -175,6 +213,158 @@ async def test_discovery_skips_configured(
     mock_discovery.return_value = [DISCOVERED]
     result = await _start(hass)
     assert result["step_id"] == "manual"
+
+
+async def test_discovery_skips_configured_mac(
+    hass: HomeAssistant,
+    projector: FakeProjector,
+    mock_discovery: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A configured projector found on another address is not offered again."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    mock_discovery.return_value = [DiscoveredProjector(host="192.0.2.20", mac=MAC)]
+    result = await _start(hass)
+    assert result["step_id"] == "manual"
+
+
+async def test_dhcp_discovery(hass: HomeAssistant, projector: FakeProjector) -> None:
+    """A projector seen through DHCP is confirmed on the filled-in form."""
+    result = await _dhcp(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "manual"
+    assert _default(result, CONF_HOST) == HOST
+    assert _default(result, CONF_PORT) == PORT
+    assert _default(result, CONF_NAME) == "dp2k-6e"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**USER_INPUT, CONF_MAC: MAC}
+    assert result["result"].unique_id == f"{HOST}:{PORT}"
+
+
+async def test_dhcp_not_a_projector(hass: HomeAssistant, projector: FakeProjector) -> None:
+    """A Barco device that does not answer the projector protocol is not offered."""
+    projector.online = False
+    result = await _dhcp(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_barco_projector"
+
+
+async def test_dhcp_series_1_port(hass: HomeAssistant) -> None:
+    """A projector that only answers on the series 1 port gets that port."""
+
+    async def _answers_on_series_1(host: str, port: int) -> str | None:
+        return None if port == PORT_SERIES_1 else "cannot_connect"
+
+    with patch(
+        "custom_components.barco_projector.config_flow._async_test_projector",
+        side_effect=_answers_on_series_1,
+    ):
+        result = await _dhcp(hass)
+    assert result["step_id"] == "manual"
+    assert _default(result, CONF_PORT) == PORT_SERIES_1
+
+
+async def test_dhcp_learns_mac_of_configured(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A configured projector seen through DHCP learns its MAC address."""
+    mock_config_entry.add_to_hass(hass)
+    result = await _dhcp(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_MAC] == MAC
+
+
+async def test_dhcp_follows_new_address(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A configured projector that got a new address from DHCP is followed."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    result = await _dhcp(hass, ip="192.0.2.20")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "192.0.2.20"
+    assert mock_config_entry.unique_id == f"192.0.2.20:{PORT}"
+
+
+async def test_dhcp_new_address_must_answer(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """The address is only changed when the projector answers there."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    projector.online = False
+    result = await _dhcp(hass, ip="192.0.2.20")
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == HOST
+
+
+async def test_dhcp_keeps_hostname(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A hostname entered by the user is not replaced by an IP address."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_HOST: "dp2k-6e.local", CONF_MAC: MAC},
+    )
+    result = await _dhcp(hass, ip="192.0.2.20")
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "dp2k-6e.local"
+
+
+async def test_integration_discovery(hass: HomeAssistant, projector: FakeProjector) -> None:
+    """A projector found by the background broadcast is offered with its model."""
+    result = await _integration_discovery(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "manual"
+    assert _default(result, CONF_NAME) == "DP2K-6E"
+    assert _default(result, CONF_HOST) == HOST
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert flows[0]["context"]["title_placeholders"] == {"name": DISCOVERED.label}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**USER_INPUT, CONF_MODEL: "DP2K-6E"}
+
+
+async def test_integration_discovery_configured(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A configured projector is not offered again."""
+    mock_config_entry.add_to_hass(hass)
+    result = await _integration_discovery(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_integration_discovery_ignored(hass: HomeAssistant, projector: FakeProjector) -> None:
+    """A projector the user chose to ignore stays ignored."""
+    MockConfigEntry(
+        domain=DOMAIN, source=SOURCE_IGNORE, unique_id=f"{HOST}:{PORT}", data={}
+    ).add_to_hass(hass)
+    result = await _integration_discovery(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_integration_discovery_once(hass: HomeAssistant, projector: FakeProjector) -> None:
+    """A projector that is already offered is not offered twice."""
+    result = await _integration_discovery(hass)
+    assert result["type"] is FlowResultType.FORM
+    result = await _integration_discovery(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
 
 
 async def test_icmp_flow(hass: HomeAssistant, projector: FakeProjector, icmp: FakeIcmp) -> None:

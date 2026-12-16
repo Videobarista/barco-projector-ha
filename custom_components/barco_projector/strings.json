@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "pick": {
         "title": "Barco projectors found",
@@ -46,7 +47,9 @@
       "invalid_host": "Enter a bare IP address or hostname, without http://, a port or a path."
     },
     "abort": {
-      "already_configured": "This projector is already configured."
+      "already_configured": "This projector is already configured.",
+      "already_in_progress": "This projector is already being set up.",
+      "not_barco_projector": "This device does not answer the Barco projector protocol. Barco uses the same network addresses for other products, such as ClickShare."
     }
   },
   "options": {
@@ -118,6 +121,9 @@
       },
       "last_seen": {
         "name": "Last seen"
+      },
+      "ip_address": {
+        "name": "IP address"
       }
     },
     "switch": {

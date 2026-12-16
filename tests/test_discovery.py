@@ -38,8 +38,23 @@ def test_sender_address_wins() -> None:
     assert list(found) == ["192.0.2.10"]
 
 
-def test_mac_address_is_not_kept() -> None:
-    """The MAC address of a series 1 answer is neither stored nor returned."""
+def test_series_1_mac_address() -> None:
+    """A series 1 answer gives its MAC address, which is kept in the usual form."""
+    found: dict[str, DiscoveredProjector] = {}
+    answer = _answer(
+        hostname="dp100", **{"ip-address": "192.0.2.10", "mac-address": "00-0D-0A-12-34-56"}
+    )
+    _DiscoveryProtocol(found).datagram_received(answer, ("192.0.2.10", 40961))
+    assert found["192.0.2.10"].mac == "00:0d:0a:12:34:56"
+    assert found["192.0.2.10"].discovery_data() == {
+        "host": "192.0.2.10",
+        "hostname": "dp100",
+        "mac": "00:0d:0a:12:34:56",
+    }
+
+
+def test_invalid_mac_address_is_dropped() -> None:
+    """A MAC address that is not six bytes is not kept."""
     values = parse_answer(
         _answer(hostname="dp100", **{"ip-address": "192.0.2.10", "mac-address": "00:11:22:33"})
     )

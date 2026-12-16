@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, PropertyMock, patch
 
@@ -30,6 +31,8 @@ from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 # Documentation address (RFC 5737); the macro names are the ones a DP2K-6E reported.
 HOST = "192.0.2.10"
 PORT = 43728
+# A MAC address in the Barco Projection Systems range, made up for the tests.
+MAC = "00:0d:0a:12:34:56"
 ENTRY_ID = "barco_projector_test_entry"
 MACROS = ["DCI 185", "DCI 239", "DVI 1920 FLAT", "PAUZE"]
 
@@ -64,6 +67,7 @@ class FakeProjector:
         self.last_macro: str | None = None
         self.macros = list(MACROS)
         self.sleep_supported = False
+        self.asleep = False
         self.async_set_lamp = AsyncMock(side_effect=self._set_lamp)
         self.async_set_shutter = AsyncMock(side_effect=self._set_shutter)
         self.async_execute_macro = AsyncMock(side_effect=self._execute_macro)
@@ -119,7 +123,7 @@ class FakeProjector:
         self._check()
         if not self.sleep_supported:
             raise BarcoProtocolError("empty sleep mode answer")
-        return False
+        return self.asleep
 
     async def async_get_macro_buttons(self, last: int) -> list[str]:
         """Button, read macro."""
@@ -150,6 +154,25 @@ class FakeIcmp:
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def background_lookups() -> Generator[SimpleNamespace]:
+    """Keep the background discovery broadcast and the ARP lookup off the network.
+
+    Both find nothing unless a test says otherwise.
+    """
+    with (
+        patch(
+            "custom_components.barco_projector.async_discover",
+            new=AsyncMock(return_value=[]),
+        ) as discover,
+        patch(
+            "custom_components.barco_projector.async_lookup_mac",
+            new=AsyncMock(return_value=None),
+        ) as lookup_mac,
+    ):
+        yield SimpleNamespace(discover=discover, lookup_mac=lookup_mac)
 
 
 @pytest.fixture
