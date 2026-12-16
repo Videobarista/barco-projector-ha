@@ -250,7 +250,10 @@ def async_link_mac_address(hass: HomeAssistant, entry: BarcoConfigEntry) -> None
     if not isinstance(device, dr.DeviceEntry) or connection in device.connections:
         return
     try:
-        registry.async_update_device(device_id, merge_connections={connection})
+        # Home Assistant 2026.12 deprecated merge_connections: pass the full set.
+        registry.async_update_device(
+            device_id, new_connections=set(device.connections) | {connection}
+        )
     except dr.DeviceConnectionCollisionError:
         # The error names the other device and the address; neither belongs in a log
         # that may end up in an issue report.
