@@ -12,6 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Release](https://img.shields.io/github/v/release/Videobarista/barco-projector-ha?display_name=tag)](https://github.com/Videobarista/barco-projector-ha/releases)
+[![GitHub stars](https://img.shields.io/github/stars/Videobarista/barco-projector-ha?style=flat)](https://github.com/Videobarista/barco-projector-ha/stargazers)
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Videobarista&repository=barco-projector-ha&category=integration)
 
@@ -25,6 +26,11 @@ last executed macro are polled from the projector itself.
 If the projector holds a Barco **ICMP** or **ICMP-X**, the player can be controlled as a
 second device through the "Automation over IP" protocol. An IMB, IMS or any other media
 block is simply left alone; projector control works the same either way.
+
+> **Using this integration? Please give it a star.** It runs entirely on your own network
+> and sends nothing home, so there is no way for me to see how many projectors it controls.
+> A [star on GitHub](https://github.com/Videobarista/barco-projector-ha/stargazers) is the
+> only sign I get that it is in use, and it helps decide where the work goes next.
 
 ## Supported devices
 
@@ -439,6 +445,15 @@ integration is covered. To run them locally (Python 3.14):
 pip install -r requirements_test.txt
 pytest --cov=custom_components.barco_projector --cov-report=term-missing
 ```
+
+## Support the project
+
+If this integration runs in your booth or home cinema, a
+[star on GitHub](https://github.com/Videobarista/barco-projector-ha) is the easiest way to
+let me know. Bugs and ideas are welcome as an
+[issue](https://github.com/Videobarista/barco-projector-ha/issues); a report that it works on
+a projector model that is not in [Supported devices](#supported-devices) yet helps other
+users too.
 
 ## License
 
