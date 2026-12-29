@@ -21,6 +21,9 @@ from .const import CAPABILITY_ERRORS, CAPABILITY_LAST_MACRO, SHUTTER_STATES
 from .coordinator import BarcoCoordinator, BarcoData
 from .entity import BarcoProjectorEntity
 
+# The sensors only read what the coordinator polled.
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class BarcoSensorDescription(SensorEntityDescription):
@@ -34,14 +37,12 @@ SENSORS: tuple[BarcoSensorDescription, ...] = (
     BarcoSensorDescription(
         key="last_macro",
         translation_key="last_macro",
-        icon="mdi:script-text-play",
         value_fn=lambda data: data.last_macro,
         supported_key=CAPABILITY_LAST_MACRO,
     ),
     BarcoSensorDescription(
         key="dowser_state",
         translation_key="dowser_state",
-        icon="mdi:camera-iris",
         device_class=SensorDeviceClass.ENUM,
         options=list(SHUTTER_STATES.values()),
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -52,7 +53,6 @@ SENSORS: tuple[BarcoSensorDescription, ...] = (
     BarcoSensorDescription(
         key="errors",
         translation_key="errors",
-        icon="mdi:alert-circle",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.errors,
@@ -61,7 +61,6 @@ SENSORS: tuple[BarcoSensorDescription, ...] = (
     BarcoSensorDescription(
         key="warnings",
         translation_key="warnings",
-        icon="mdi:alert",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.warnings,
@@ -70,7 +69,6 @@ SENSORS: tuple[BarcoSensorDescription, ...] = (
     BarcoSensorDescription(
         key="notifications",
         translation_key="notifications",
-        icon="mdi:information",
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.notifications,
@@ -154,7 +152,6 @@ class BarcoAddressSensor(BarcoProjectorEntity, SensorEntity):
     """
 
     _attr_translation_key = "ip_address"
-    _attr_icon = "mdi:ip-network"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: BarcoCoordinator, entry) -> None:

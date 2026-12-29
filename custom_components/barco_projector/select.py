@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import BarcoConfigEntry
 from .entity import BarcoProjectorEntity
+from .errors import command_failed, invalid_input
 from .protocol import BarcoError, BarcoInvalidInput
+
+# Commands go out one at a time over a blocking protocol; the client queues them.
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -31,7 +34,6 @@ class BarcoMacroSelect(BarcoProjectorEntity, SelectEntity):
     """
 
     _attr_translation_key = "macro"
-    _attr_icon = "mdi:script-text-play"
 
     def __init__(self, coordinator, entry) -> None:
         """Initialise the macro select."""
@@ -56,7 +58,7 @@ class BarcoMacroSelect(BarcoProjectorEntity, SelectEntity):
         try:
             await self.coordinator.projector.async_execute_macro(option)
         except BarcoInvalidInput as err:
-            raise ServiceValidationError(f"Macro '{option}' cannot be sent: {err}") from err
+            raise invalid_input("macro_invalid", err, macro=option) from err
         except BarcoError as err:
-            raise HomeAssistantError(f"Macro '{option}' failed: {err}") from err
+            raise command_failed("macro_failed", err, macro=option) from err
         self.coordinator.async_schedule_followups()

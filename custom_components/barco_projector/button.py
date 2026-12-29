@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import BarcoConfigEntry
 from .entity import BarcoMediaBlockEntity, BarcoProjectorEntity
+from .errors import command_failed
 from .icmp import IcmpError
 from .protocol import (
     CMD_LENS_FOCUS,
@@ -25,32 +25,31 @@ from .protocol import (
     BarcoError,
 )
 
+# Commands go out one at a time over a blocking protocol; the clients queue them.
+PARALLEL_UPDATES = 1
+
 # The translation keys start with "lens_" so the buttons sort together on the
-# device page, which groups entities by category and then by name.
-LENS_BUTTONS: tuple[tuple[str, bytes, int, str], ...] = (
-    (
-        "lens_focus_near",
-        CMD_LENS_FOCUS,
-        LENS_FOCUS_NEAR,
-        "mdi:image-filter-center-focus",
-    ),
-    ("lens_focus_far", CMD_LENS_FOCUS, LENS_FOCUS_FAR, "mdi:image-filter-center-focus"),
-    ("lens_zoom_in", CMD_LENS_ZOOM, LENS_ZOOM_IN, "mdi:magnify-plus"),
-    ("lens_zoom_out", CMD_LENS_ZOOM, LENS_ZOOM_OUT, "mdi:magnify-minus"),
-    ("lens_shift_up", CMD_LENS_SHIFT, LENS_SHIFT_UP, "mdi:arrow-up"),
-    ("lens_shift_down", CMD_LENS_SHIFT, LENS_SHIFT_DOWN, "mdi:arrow-down"),
-    ("lens_shift_left", CMD_LENS_SHIFT, LENS_SHIFT_LEFT, "mdi:arrow-left"),
-    ("lens_shift_right", CMD_LENS_SHIFT, LENS_SHIFT_RIGHT, "mdi:arrow-right"),
+# device page, which groups entities by category and then by name. Their icons are
+# in icons.json.
+LENS_BUTTONS: tuple[tuple[str, bytes, int], ...] = (
+    ("lens_focus_near", CMD_LENS_FOCUS, LENS_FOCUS_NEAR),
+    ("lens_focus_far", CMD_LENS_FOCUS, LENS_FOCUS_FAR),
+    ("lens_zoom_in", CMD_LENS_ZOOM, LENS_ZOOM_IN),
+    ("lens_zoom_out", CMD_LENS_ZOOM, LENS_ZOOM_OUT),
+    ("lens_shift_up", CMD_LENS_SHIFT, LENS_SHIFT_UP),
+    ("lens_shift_down", CMD_LENS_SHIFT, LENS_SHIFT_DOWN),
+    ("lens_shift_left", CMD_LENS_SHIFT, LENS_SHIFT_LEFT),
+    ("lens_shift_right", CMD_LENS_SHIFT, LENS_SHIFT_RIGHT),
 )
 
-ICMP_BUTTONS: tuple[tuple[str, str, str], ...] = (
-    ("icmp_play_scheduled_show", "Play Scheduled Show", "mdi:calendar-play"),
-    ("icmp_emergency_stop", "Emergency Stop", "mdi:stop-circle"),
-    ("icmp_jump_to_clip_end", "Jump To Clip End", "mdi:skip-forward"),
-    ("icmp_recover", "Recover", "mdi:backup-restore"),
-    ("icmp_recover_and_play", "Recover And Play", "mdi:play-protected-content"),
-    ("icmp_ignore_recovery", "Ignore Recovery", "mdi:close-circle-outline"),
-    ("icmp_clear", "Clear", "mdi:eraser"),
+ICMP_BUTTONS: tuple[tuple[str, str], ...] = (
+    ("icmp_play_scheduled_show", "Play Scheduled Show"),
+    ("icmp_emergency_stop", "Emergency Stop"),
+    ("icmp_jump_to_clip_end", "Jump To Clip End"),
+    ("icmp_recover", "Recover"),
+    ("icmp_recover_and_play", "Recover And Play"),
+    ("icmp_ignore_recovery", "Ignore Recovery"),
+    ("icmp_clear", "Clear"),
 )
 
 
@@ -62,13 +61,12 @@ async def async_setup_entry(
     """Set up the buttons."""
     data = entry.runtime_data
     entities: list[ButtonEntity] = [
-        BarcoLensButton(data.coordinator, entry, key, command, direction, icon)
-        for key, command, direction, icon in LENS_BUTTONS
+        BarcoLensButton(data.coordinator, entry, key, command, direction)
+        for key, command, direction in LENS_BUTTONS
     ]
     if data.icmp is not None:
         entities.extend(
-            IcmpActionButton(data.icmp, entry, key, action, icon)
-            for key, action, icon in ICMP_BUTTONS
+            IcmpActionButton(data.icmp, entry, key, action) for key, action in ICMP_BUTTONS
         )
     async_add_entities(entities)
 
@@ -76,12 +74,11 @@ async def async_setup_entry(
 class BarcoLensButton(BarcoProjectorEntity, ButtonEntity):
     """One step of lens focus, zoom or shift."""
 
-    def __init__(self, coordinator, entry, key, command, direction, icon) -> None:
+    def __init__(self, coordinator, entry, key, command, direction) -> None:
         """Initialise the lens button."""
         super().__init__(coordinator, entry)
         self._attr_translation_key = key
         self._attr_unique_id = f"{entry.entry_id}_{key}"
-        self._attr_icon = icon
         self._command = command
         self._direction = direction
 
@@ -90,18 +87,17 @@ class BarcoLensButton(BarcoProjectorEntity, ButtonEntity):
         try:
             await self.coordinator.projector.async_lens(self._command, self._direction)
         except BarcoError as err:
-            raise HomeAssistantError(f"Lens command failed: {err}") from err
+            raise command_failed("lens_failed", err) from err
 
 
 class IcmpActionButton(BarcoMediaBlockEntity, ButtonEntity):
     """A one-shot PLAYER action on the ICMP."""
 
-    def __init__(self, icmp, entry, key: str, action: str, icon: str) -> None:
+    def __init__(self, icmp, entry, key: str, action: str) -> None:
         """Initialise the ICMP button."""
         super().__init__(icmp, entry)
         self._attr_translation_key = key
         self._attr_unique_id = f"{entry.entry_id}_{key}"
-        self._attr_icon = icon
         self._action = action
 
     async def async_press(self) -> None:
@@ -109,4 +105,4 @@ class IcmpActionButton(BarcoMediaBlockEntity, ButtonEntity):
         try:
             await self._icmp.async_player(self._action)
         except IcmpError as err:
-            raise HomeAssistantError(f"ICMP command '{self._action}' failed: {err}") from err
+            raise command_failed("icmp_command_failed", err, action=self._action) from err

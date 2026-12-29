@@ -39,6 +39,18 @@
           "media_block_host": "Leeg laten om het adres van de projector te gebruiken, of vul het adres van een LAN-poort van de ICMP in.",
           "media_block_port": "Automation over IP-poort, 43748 tenzij die op de ICMP is aangepast."
         }
+      },
+      "reconfigure": {
+        "title": "Adres van de projector wijzigen",
+        "description": "Wijzig het adres of de besturingspoort van deze projector. Het nieuwe adres wordt getest voordat het wordt opgeslagen.",
+        "data": {
+          "host": "Host",
+          "port": "Poort"
+        },
+        "data_description": {
+          "host": "IP-adres of hostnaam van de projectorcontroller.",
+          "port": "Barco-besturingspoort: 43728 voor series 2 (DP2K, DP4K), 43680 voor series 1."
+        }
       }
     },
     "error": {
@@ -49,7 +61,8 @@
     "abort": {
       "already_configured": "Deze projector is al geconfigureerd.",
       "already_in_progress": "Deze projector wordt al ingesteld.",
-      "not_barco_projector": "Dit apparaat antwoordt niet op het Barco-projectorprotocol. Barco gebruikt dezelfde netwerkadressen ook voor andere producten, zoals ClickShare."
+      "not_barco_projector": "Dit apparaat antwoordt niet op het Barco-projectorprotocol. Barco gebruikt dezelfde netwerkadressen ook voor andere producten, zoals ClickShare.",
+      "reconfigure_successful": "Het adres van de projector is gewijzigd."
     }
   },
   "options": {
@@ -255,6 +268,62 @@
           "description": "Lijst met uitgangen, bijvoorbeeld 1=Up,2=Down,3=Down."
         }
       }
+    }
+  },
+  "exceptions": {
+    "turn_on_failed": {
+      "message": "De projector aanzetten is mislukt: {error}"
+    },
+    "turn_off_failed": {
+      "message": "De projector uitzetten is mislukt: {error}"
+    },
+    "macro_invalid": {
+      "message": "Macro \"{macro}\" kan niet worden verstuurd: {error}"
+    },
+    "macro_failed": {
+      "message": "Macro \"{macro}\" is mislukt: {error}"
+    },
+    "raw_invalid": {
+      "message": "Het ruwe commando kan niet worden verstuurd: {error}"
+    },
+    "raw_failed": {
+      "message": "Het ruwe commando is mislukt: {error}"
+    },
+    "automation_invalid": {
+      "message": "Het automation-commando kan niet worden verstuurd: {error}"
+    },
+    "automation_failed": {
+      "message": "Het automation-commando is mislukt: {error}"
+    },
+    "gpio_invalid": {
+      "message": "De GPIO-uitgangen kunnen niet worden ingesteld: {error}"
+    },
+    "gpio_failed": {
+      "message": "Het GPIO-commando is mislukt: {error}"
+    },
+    "lens_failed": {
+      "message": "Het lenscommando is mislukt: {error}"
+    },
+    "dowser_failed": {
+      "message": "De dowser bewegen is mislukt: {error}"
+    },
+    "sleep_failed": {
+      "message": "De slaapstand wijzigen is mislukt: {error}"
+    },
+    "icmp_command_failed": {
+      "message": "ICMP-commando \"{action}\" is mislukt: {error}"
+    },
+    "icmp_only": {
+      "message": "De actie {action} werkt alleen op de ICMP-mediaspeler."
+    },
+    "projector_only": {
+      "message": "De actie {action} werkt alleen op de projector-mediaspeler."
+    },
+    "not_answered_yet": {
+      "message": "De projector heeft nog niet geantwoord: {error}"
+    },
+    "unexpected_answer": {
+      "message": "De projector stuurde een onverwacht antwoord: {error}"
     }
   }
 }

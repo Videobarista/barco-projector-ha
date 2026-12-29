@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from custom_components.barco_projector import mac_address
-from custom_components.barco_projector.mac_address import lookup_mac, parse_arp_table
+from custom_components.barco_projector.mac_address import (
+    async_lookup_mac,
+    async_resolve_host,
+    lookup_mac,
+    parse_arp_table,
+)
+from homeassistant.core import HomeAssistant
 
 ARP_TABLE = """\
 IP address       HW type     Flags       HW address            Mask     Device
@@ -42,3 +49,20 @@ def test_lookup_without_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     """A host without an ARP cache file finds nothing, without raising."""
     monkeypatch.setattr(mac_address, "ARP_TABLE", tmp_path / "missing")
     assert lookup_mac("192.0.2.10") is None
+
+
+def test_unresolvable_host() -> None:
+    """A hostname that does not resolve has no MAC address to look up."""
+    with patch("socket.gethostbyname", side_effect=OSError("Name or service not known")):
+        assert lookup_mac("dp2k-6e.invalid") is None
+
+
+async def test_async_helpers(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The async helpers run the blocking lookups in the executor."""
+    table = tmp_path / "arp"
+    table.write_text(ARP_TABLE)
+    monkeypatch.setattr(mac_address, "ARP_TABLE", table)
+    assert await async_lookup_mac(hass, "192.0.2.10") == "00:0d:0a:12:34:56"
+    assert await async_resolve_host(hass, "192.0.2.10") == "192.0.2.10"

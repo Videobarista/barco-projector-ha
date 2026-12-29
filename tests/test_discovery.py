@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+from typing import Any
+from unittest.mock import patch
+
 from custom_components.barco_projector.discovery import (
     MAX_ANSWERS,
     MAX_FIELD_LENGTH,
     DiscoveredProjector,
     _DiscoveryProtocol,
+    async_discover,
+    async_discover_model,
     parse_answer,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 
 def _answer(**fields: str) -> bytes:
@@ -77,3 +85,76 @@ def test_number_of_answers_is_capped() -> None:
     # A projector already in the list may still update its answer.
     protocol.datagram_received(_answer(type="DP4K-32B"), ("192.0.2.1", 40961))
     assert found["192.0.2.1"].model == "DP4K-32B"
+
+
+class _FakeTransport:
+    """Records what the discovery socket sends; one address refuses."""
+
+    def __init__(self) -> None:
+        """Start with nothing sent."""
+        self.sent: list[tuple[bytes, tuple[str, int]]] = []
+        self.closed = False
+
+    def sendto(self, data: bytes, address: tuple[str, int]) -> None:
+        """Send one datagram, or fail like an interface that went down."""
+        if address[0] == "198.51.100.255":
+            raise OSError("network is unreachable")
+        self.sent.append((data, address))
+
+    def close(self) -> None:
+        """Close the socket."""
+        self.closed = True
+
+
+async def test_broadcast_on_every_interface(hass: HomeAssistant) -> None:
+    """The request goes to every interface; answers come back sorted."""
+    transport = _FakeTransport()
+
+    async def _endpoint(factory: Any, **kwargs: Any) -> tuple[_FakeTransport, Any]:
+        protocol = factory()
+        protocol.datagram_received(_answer(type="DP2K-10S"), ("192.0.2.49", 40961))
+        protocol.datagram_received(_answer(type="DP2K-6E"), ("192.0.2.31", 40961))
+        protocol.error_received(OSError("connection refused"))
+        return transport, protocol
+
+    with (
+        patch.object(hass.loop, "create_datagram_endpoint", side_effect=_endpoint),
+        patch(
+            "homeassistant.components.network.async_get_ipv4_broadcast_addresses",
+            return_value={IPv4Address("192.0.2.255"), IPv4Address("198.51.100.255")},
+        ),
+    ):
+        found = await async_discover(hass, timeout=0)
+        model = await async_discover_model(hass, "192.0.2.49")
+        missing = await async_discover_model(hass, "192.0.2.99")
+    assert [projector.host for projector in found] == ["192.0.2.31", "192.0.2.49"]
+    assert (b"\x3f", ("192.0.2.255", 40961)) in transport.sent
+    assert transport.closed
+    assert model == "DP2K-10S"
+    assert missing is None
+
+
+async def test_without_network_adapters(hass: HomeAssistant) -> None:
+    """Without adapter information the global broadcast address is used."""
+    transport = _FakeTransport()
+
+    async def _endpoint(factory: Any, **kwargs: Any) -> tuple[_FakeTransport, Any]:
+        return transport, factory()
+
+    with (
+        patch.object(hass.loop, "create_datagram_endpoint", side_effect=_endpoint),
+        patch(
+            "homeassistant.components.network.async_get_ipv4_broadcast_addresses",
+            side_effect=HomeAssistantError("network is not set up"),
+        ),
+    ):
+        assert await async_discover(hass, timeout=0) == []
+    assert transport.sent == [(b"\x3f", ("255.255.255.255", 40961))]
+
+
+async def test_no_broadcast_possible(hass: HomeAssistant) -> None:
+    """A host that cannot open the socket finds nothing instead of failing."""
+    with patch.object(
+        hass.loop, "create_datagram_endpoint", side_effect=OSError("permission denied")
+    ):
+        assert await async_discover(hass, timeout=0) == []

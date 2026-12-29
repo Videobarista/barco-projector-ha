@@ -186,11 +186,19 @@ class BarcoCoordinator(DataUpdateCoordinator[BarcoData]):
             return await self._async_poll()
         except BarcoConnectionError as err:
             if not self._answered_before:
-                raise UpdateFailed(f"the projector has not answered yet: {err}") from err
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="not_answered_yet",
+                    translation_placeholders={"error": str(err)},
+                ) from err
             return self._async_unreachable(err)
         except BarcoError as err:
             # A malformed answer is a real anomaly, so this one does get logged.
-            raise UpdateFailed(f"unexpected answer: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="unexpected_answer",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
     async def _async_poll(self) -> BarcoData:
         data = BarcoData()

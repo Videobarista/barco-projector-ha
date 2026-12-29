@@ -11,15 +11,19 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import BarcoConfigEntry
+from .const import SERVICE_GPIO_PULSE, SERVICE_GPIO_SET, SERVICE_SEND_AUTOMATION, SERVICE_SEND_RAW
 from .entity import BarcoMediaBlockEntity, BarcoProjectorEntity
+from .errors import command_failed, invalid_input, wrong_target
 from .icmp import IcmpError, IcmpInvalidInput, normalise_gpio_mask, quote
 from .protocol import BarcoError, BarcoInvalidInput, parse_hex
 
 _LOGGER = logging.getLogger(__name__)
+
+# Commands go out one at a time over a blocking protocol; the clients queue them.
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -39,6 +43,7 @@ class BarcoProjectorMediaPlayer(BarcoProjectorEntity, MediaPlayerEntity):
     """The projector itself: power, and macros as sources."""
 
     _attr_name = None
+    _attr_translation_key = "projector"
     _attr_device_class = MediaPlayerDeviceClass.TV
     _attr_supported_features = (
         MediaPlayerEntityFeature.TURN_ON
@@ -87,7 +92,7 @@ class BarcoProjectorMediaPlayer(BarcoProjectorEntity, MediaPlayerEntity):
                 await self.coordinator.projector.async_set_sleep(False)
             await self.coordinator.projector.async_set_lamp(True)
         except BarcoError as err:
-            raise HomeAssistantError(f"Turning the projector on failed: {err}") from err
+            raise command_failed("turn_on_failed", err) from err
         self.coordinator.async_schedule_followups()
 
     async def async_turn_off(self) -> None:
@@ -95,7 +100,7 @@ class BarcoProjectorMediaPlayer(BarcoProjectorEntity, MediaPlayerEntity):
         try:
             await self.coordinator.projector.async_set_lamp(False)
         except BarcoError as err:
-            raise HomeAssistantError(f"Turning the projector off failed: {err}") from err
+            raise command_failed("turn_off_failed", err) from err
         self.coordinator.async_schedule_followups()
 
     async def async_select_source(self, source: str) -> None:
@@ -107,9 +112,9 @@ class BarcoProjectorMediaPlayer(BarcoProjectorEntity, MediaPlayerEntity):
         try:
             await self.coordinator.projector.async_execute_macro(macro)
         except BarcoInvalidInput as err:
-            raise ServiceValidationError(f"Macro '{macro}' cannot be sent: {err}") from err
+            raise invalid_input("macro_invalid", err, macro=macro) from err
         except BarcoError as err:
-            raise HomeAssistantError(f"Macro '{macro}' failed: {err}") from err
+            raise command_failed("macro_failed", err, macro=macro) from err
         self.coordinator.async_schedule_followups()
 
     async def async_send_raw(self, command: str, data: str = "") -> None:
@@ -119,28 +124,29 @@ class BarcoProjectorMediaPlayer(BarcoProjectorEntity, MediaPlayerEntity):
             data_bytes = parse_hex(data) if data else b""
             await self.coordinator.projector.async_send_raw(command_bytes, data_bytes)
         except BarcoInvalidInput as err:
-            raise ServiceValidationError(f"Raw command cannot be sent: {err}") from err
+            raise invalid_input("raw_invalid", err) from err
         except BarcoError as err:
-            raise HomeAssistantError(f"Raw command failed: {err}") from err
+            raise command_failed("raw_failed", err) from err
         self.coordinator.async_schedule_followups()
 
     async def async_send_automation(self, command: str) -> None:
         """Reject automation commands on the projector entity."""
-        raise HomeAssistantError("send_automation only works on the ICMP media player entity")
+        raise wrong_target("icmp_only", SERVICE_SEND_AUTOMATION)
 
     async def async_gpio_pulse(self, output: int, duration: int, direction: str) -> None:
         """Reject GPIO commands on the projector entity."""
-        raise HomeAssistantError("GPIO services only work on the ICMP entity")
+        raise wrong_target("icmp_only", SERVICE_GPIO_PULSE)
 
     async def async_gpio_set(self, mask: str) -> None:
         """Reject GPIO commands on the projector entity."""
-        raise HomeAssistantError("GPIO services only work on the ICMP entity")
+        raise wrong_target("icmp_only", SERVICE_GPIO_SET)
 
 
 class BarcoIcmpMediaPlayer(BarcoMediaBlockEntity, MediaPlayerEntity):
     """The ICMP player; optimistic because the protocol reports no status."""
 
     _attr_name = None
+    _attr_translation_key = "icmp_player"
     _attr_device_class = MediaPlayerDeviceClass.RECEIVER
     _attr_supported_features = (
         MediaPlayerEntityFeature.PLAY
@@ -167,7 +173,7 @@ class BarcoIcmpMediaPlayer(BarcoMediaBlockEntity, MediaPlayerEntity):
         except IcmpError as err:
             self._attr_available = False
             self.async_write_ha_state()
-            raise HomeAssistantError(f"ICMP command '{action}' failed: {err}") from err
+            raise command_failed("icmp_command_failed", err, action=action) from err
         self._attr_available = True
 
     async def async_media_play(self) -> None:
@@ -202,9 +208,9 @@ class BarcoIcmpMediaPlayer(BarcoMediaBlockEntity, MediaPlayerEntity):
         try:
             await self._icmp.async_send(command)
         except IcmpInvalidInput as err:
-            raise ServiceValidationError(f"Automation command cannot be sent: {err}") from err
+            raise invalid_input("automation_invalid", err) from err
         except IcmpError as err:
-            raise HomeAssistantError(f"Automation command failed: {err}") from err
+            raise command_failed("automation_failed", err) from err
 
     async def async_gpio_pulse(self, output: int, duration: int, direction: str) -> None:
         """Pulse a GPIO output (service)."""
@@ -212,26 +218,26 @@ class BarcoIcmpMediaPlayer(BarcoMediaBlockEntity, MediaPlayerEntity):
         try:
             await self._icmp.async_gpio(action, str(output), str(duration))
         except IcmpError as err:
-            raise HomeAssistantError(f"GPIO pulse failed: {err}") from err
+            raise command_failed("gpio_failed", err) from err
 
     async def async_gpio_set(self, mask: str) -> None:
         """Set GPIO outputs, e.g. ``1=Up,2=Down`` (service)."""
         try:
             await self._icmp.async_gpio("Set Outputs", quote(normalise_gpio_mask(mask)))
         except IcmpInvalidInput as err:
-            raise ServiceValidationError(f"GPIO outputs cannot be set: {err}") from err
+            raise invalid_input("gpio_invalid", err) from err
         except IcmpError as err:
-            raise HomeAssistantError(f"GPIO set failed: {err}") from err
+            raise command_failed("gpio_failed", err) from err
 
     async def async_execute_macro(self, macro: str) -> None:
         """Execute a projector macro through the ICMP (service)."""
         try:
             await self._icmp.async_projector("Execute Macro", quote(macro))
         except IcmpInvalidInput as err:
-            raise ServiceValidationError(f"Macro '{macro}' cannot be sent: {err}") from err
+            raise invalid_input("macro_invalid", err, macro=macro) from err
         except IcmpError as err:
-            raise HomeAssistantError(f"Macro '{macro}' failed: {err}") from err
+            raise command_failed("macro_failed", err, macro=macro) from err
 
     async def async_send_raw(self, command: str, data: str = "") -> None:
         """Reject binary projector commands on the ICMP entity."""
-        raise HomeAssistantError("send_raw only works on the projector media player")
+        raise wrong_target("projector_only", SERVICE_SEND_RAW)

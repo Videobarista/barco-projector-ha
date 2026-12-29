@@ -7,14 +7,17 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import BarcoConfigEntry
 from .const import CAPABILITY_SLEEP, SHUTTER_OPEN
 from .entity import BarcoMediaBlockEntity, BarcoProjectorEntity
+from .errors import command_failed
 from .icmp import IcmpError
 from .protocol import BarcoError
+
+# Commands go out one at a time over a blocking protocol; the clients queue them.
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -56,7 +59,6 @@ class BarcoDowserSwitch(BarcoProjectorEntity, SwitchEntity):
     """The mechanical dowser; on means open (light on screen)."""
 
     _attr_translation_key = "dowser"
-    _attr_icon = "mdi:camera-iris"
 
     def __init__(self, coordinator, entry) -> None:
         """Initialise the dowser switch."""
@@ -83,7 +85,7 @@ class BarcoDowserSwitch(BarcoProjectorEntity, SwitchEntity):
         try:
             await self.coordinator.projector.async_set_shutter(open_shutter)
         except BarcoError as err:
-            raise HomeAssistantError(f"Setting the dowser failed: {err}") from err
+            raise command_failed("dowser_failed", err) from err
         self.coordinator.async_schedule_followups()
 
 
@@ -92,7 +94,6 @@ class BarcoSleepSwitch(BarcoProjectorEntity, SwitchEntity):
 
     _attr_translation_key = "sleep_mode"
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_icon = "mdi:sleep"
 
     def __init__(self, coordinator, entry) -> None:
         """Initialise the sleep switch."""
@@ -121,7 +122,7 @@ class BarcoSleepSwitch(BarcoProjectorEntity, SwitchEntity):
         try:
             await self.coordinator.projector.async_set_sleep(sleep)
         except BarcoError as err:
-            raise HomeAssistantError(f"Setting sleep mode failed: {err}") from err
+            raise command_failed("sleep_failed", err) from err
         self.coordinator.async_schedule_followups()
 
 
@@ -154,6 +155,6 @@ class IcmpToggleSwitch(BarcoMediaBlockEntity, SwitchEntity):
         try:
             await self._icmp.async_player(action)
         except IcmpError as err:
-            raise HomeAssistantError(f"ICMP command '{action}' failed: {err}") from err
+            raise command_failed("icmp_command_failed", err, action=action) from err
         self._attr_is_on = state
         self.async_write_ha_state()

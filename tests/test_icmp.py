@@ -11,7 +11,9 @@ from custom_components.barco_projector.icmp import (
     MAX_COMMAND_LENGTH,
     MAX_STRING_LENGTH,
     IcmpClient,
+    IcmpConnectionError,
     IcmpInvalidInput,
+    IcmpNotAcknowledged,
     normalise_gpio_mask,
     quote,
     validate_command,
@@ -122,3 +124,106 @@ async def test_commands_are_paced() -> None:
         b"PLAYER.Play;",
         b"PLAYER.Pause;",
     ]
+
+
+class _AutomationServer:
+    """A local Automation over IP server that answers each command with a reply."""
+
+    def __init__(self, reply: bytes | None = b"ACK") -> None:
+        """Answer every command with ``reply``; None answers nothing."""
+        self.reply = reply
+        self.received: list[str] = []
+        self.connections = 0
+        self.server: asyncio.Server | None = None
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.connections += 1
+        while data := await reader.read(1024):
+            self.received.append(data.decode())
+            if self.reply is not None:
+                writer.write(self.reply)
+                await writer.drain()
+        writer.close()
+
+    async def __aenter__(self) -> int:
+        """Start listening on a free port on the loopback address."""
+        self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        return self.server.sockets[0].getsockname()[1]
+
+    async def __aexit__(self, *exc: object) -> None:
+        """Stop listening."""
+        assert self.server is not None
+        self.server.close()
+        await self.server.wait_closed()
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_acknowledged_session() -> None:
+    """The client enables acknowledgements once, then sends the commands."""
+    server = _AutomationServer()
+    async with server as port:
+        client = IcmpClient("127.0.0.1", port)
+        await client.async_connect()
+        assert client.connected
+        await client.async_player("Play")
+        await client.async_gpio("Pulse Up", "1", "500")
+        await client.async_projector("Execute Macro", quote("DCI 239"))
+        await client.async_close()
+        assert not client.connected
+    assert server.received == [
+        "ACK,1;",
+        "PLAYER.Play;",
+        "GPIO.Pulse Up,1,500;",
+        'PROJECTOR.Execute Macro,"DCI 239";',
+    ]
+    assert server.connections == 1
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_rejected_command() -> None:
+    """A NACK from the server is reported as a rejected command."""
+    server = _AutomationServer(reply=b"NACK")
+    async with server as port:
+        client = IcmpClient("127.0.0.1", port)
+        with pytest.raises(IcmpNotAcknowledged):
+            await client.async_player("Play")
+        await client.async_close()
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_silent_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server that sends no acknowledgement still takes the command."""
+    monkeypatch.setattr("custom_components.barco_projector.icmp.READ_TIMEOUT", 0.05)
+    server = _AutomationServer(reply=None)
+    async with server as port:
+        client = IcmpClient("127.0.0.1", port)
+        await client.async_player("Stop")
+        await client.async_close()
+    assert server.received[-1] == "PLAYER.Stop;"
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_unreachable_server() -> None:
+    """A closed port is tried twice and then reported as unreachable."""
+    server = _AutomationServer()
+    async with server as port:
+        pass
+    client = IcmpClient("127.0.0.1", port, timeout=1.0)
+    with pytest.raises(IcmpConnectionError, match="failed"):
+        await client.async_player("Play")
+    assert not client.connected
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_reconnects_after_the_server_closed() -> None:
+    """A connection the server closed is opened again for the next command."""
+    server = _AutomationServer()
+    async with server as port:
+        client = IcmpClient("127.0.0.1", port, use_ack=False)
+        await client.async_player("Play")
+        assert client._writer is not None
+        client._writer.close()
+        await client.async_player("Stop")
+        await client.async_close()
+    assert server.connections == 2
+    assert "PLAYER.Stop;" in server.received

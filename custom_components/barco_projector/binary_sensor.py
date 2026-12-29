@@ -14,6 +14,9 @@ from . import BarcoConfigEntry
 from .coordinator import BarcoCoordinator
 from .entity import BarcoProjectorEntity
 
+# The binary sensors only read what the coordinator polled.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,

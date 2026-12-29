@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.barco_projector.const import (
     CONF_MEDIA_BLOCK,
@@ -520,3 +520,88 @@ async def test_options_flow_invalid_host(
     assert result["errors"] == {CONF_MEDIA_BLOCK_HOST: "invalid_host"}
     assert mock_config_entry.options == {}
     icmp.async_close.assert_not_awaited()
+
+
+async def test_reconfigure(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A new address is tested, saved, and the MAC address is learned again."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert _default(result, CONF_HOST) == HOST
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: " 192.0.2.20 ", CONF_PORT: PORT}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_HOST] == "192.0.2.20"
+    assert mock_config_entry.unique_id == f"192.0.2.20:{PORT}"
+    assert CONF_MAC not in mock_config_entry.data
+
+
+async def test_reconfigure_port_keeps_mac(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A new port on the same address is the same projector, so the MAC stays."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: HOST, CONF_PORT: PORT_SERIES_1}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data[CONF_PORT] == PORT_SERIES_1
+    assert mock_config_entry.data[CONF_MAC] == MAC
+
+
+async def test_reconfigure_errors(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A bad or unreachable address is reported on the form, then corrected."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "http://192.0.2.20", CONF_PORT: PORT}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_HOST: "invalid_host"}
+
+    projector.online = False
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "192.0.2.20", CONF_PORT: PORT}
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    projector.online = True
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "192.0.2.20", CONF_PORT: PORT}
+    )
+    assert result["reason"] == "reconfigure_successful"
+
+
+async def test_reconfigure_to_another_projector(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """The address of another configured projector cannot be taken over."""
+    mock_config_entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"192.0.2.20:{PORT}",
+        data={**ENTRY_DATA, CONF_HOST: "192.0.2.20"},
+    ).add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "192.0.2.20", CONF_PORT: PORT}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == HOST

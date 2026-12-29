@@ -361,6 +361,47 @@ class BarcoConfigFlow(ConfigFlow, domain=DOMAIN):
                 return item
         return None
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the address or port of a projector that is set up already."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            port = int(user_input[CONF_PORT])
+            unique_id = f"{host}:{port}"
+            if not is_valid_host(host):
+                errors[CONF_HOST] = "invalid_host"
+            elif any(
+                other.unique_id == unique_id and other.entry_id != entry.entry_id
+                for other in self._async_current_entries(include_ignore=False)
+            ):
+                return self.async_abort(reason="already_configured")
+            elif error := await _async_test_projector(host, port):
+                errors["base"] = error
+            if not errors:
+                data = {**entry.data, CONF_HOST: host, CONF_PORT: port}
+                if host != entry.data.get(CONF_HOST):
+                    # Another address may be another projector, so its MAC address
+                    # is learned again rather than carried over.
+                    data.pop(CONF_MAC, None)
+                return self.async_update_reload_and_abort(entry, unique_id=unique_id, data=data)
+
+        current = {**entry.data, **(user_input or {})}
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST, default=current.get(CONF_HOST, "")): TextSelector(),
+                    vol.Required(
+                        CONF_PORT, default=current.get(CONF_PORT, DEFAULT_PORT)
+                    ): PORT_SELECTOR,
+                }
+            ),
+            errors=errors,
+        )
+
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:

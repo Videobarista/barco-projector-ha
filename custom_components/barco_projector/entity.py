@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from typing import Any
 
 from homeassistant.const import CONF_HOST, CONF_MODEL
@@ -12,23 +11,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER, MEDIA_BLOCK_MODEL, PROJECTOR_MODEL
 from .coordinator import BarcoCoordinator
-
-
-def device_info_fields() -> frozenset[str]:
-    """Return the field names DeviceInfo accepts on the running Home Assistant.
-
-    Home Assistant 2026.12 turned DeviceInfo from a TypedDict into a dataclass and
-    deprecated the TypedDict key attributes, so read the dataclass fields when they
-    exist and only fall back to the TypedDict keys on older releases.
-    """
-    if dataclasses.is_dataclass(DeviceInfo):
-        return frozenset(field.name for field in dataclasses.fields(DeviceInfo))
-    keys: frozenset[str] = DeviceInfo.__required_keys__ | DeviceInfo.__optional_keys__
-    return keys
-
-
-# Home Assistant 2026.8 replaced the "via_device" field with "via_device_id".
-SUPPORTS_VIA_DEVICE_ID = "via_device_id" in device_info_fields()
 
 
 def projector_device_fields(entry) -> dict[str, Any]:
@@ -54,8 +36,9 @@ def projector_device_info(entry) -> DeviceInfo:
 def media_block_device_info(entry) -> DeviceInfo:
     """Return the device info of the media block inside the projector.
 
-    All fields are collected first and passed to the constructor, as setting
-    fields afterwards works differently on a TypedDict and on a dataclass.
+    All fields are collected first and passed to the constructor: Home Assistant
+    2026.12 turned DeviceInfo from a TypedDict into a dataclass, and setting fields
+    afterwards works differently on the two.
     """
     fields: dict[str, Any] = {
         "identifiers": {(DOMAIN, f"{entry.entry_id}_icmp")},
@@ -63,12 +46,9 @@ def media_block_device_info(entry) -> DeviceInfo:
         "name": f"{entry.title} ICMP",
         "model": MEDIA_BLOCK_MODEL,
     }
-    if SUPPORTS_VIA_DEVICE_ID:
-        device_id = getattr(entry.runtime_data, "projector_device_id", None)
-        if device_id:
-            fields["via_device_id"] = device_id
-    else:
-        fields["via_device"] = (DOMAIN, entry.entry_id)
+    device_id = getattr(entry.runtime_data, "projector_device_id", None)
+    if device_id:
+        fields["via_device_id"] = device_id
     return DeviceInfo(**fields)
 
 

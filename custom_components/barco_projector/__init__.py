@@ -100,6 +100,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass,
         DOMAIN,
         SERVICE_SEND_RAW,
+        # Raw commands reach every setting of the projector, so only administrators
+        # may send them.
+        admin_only=True,
         entity_domain=MEDIA_PLAYER_DOMAIN,
         schema={
             vol.Required(ATTR_COMMAND): cv.string,
@@ -111,6 +114,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass,
         DOMAIN,
         SERVICE_SEND_AUTOMATION,
+        # The same goes for raw Automation over IP commands to the ICMP.
+        admin_only=True,
         entity_domain=MEDIA_PLAYER_DOMAIN,
         schema={vol.Required(ATTR_COMMAND): cv.string},
         func="async_send_automation",
@@ -215,6 +220,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: BarcoConfigEntry) -> boo
     )
     entry.runtime_data.projector_device_id = device.id
     async_link_mac_address(hass, entry)
+    if icmp is None:
+        _async_remove_media_block_device(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_update_listener))
@@ -246,14 +253,20 @@ def async_link_mac_address(hass: HomeAssistant, entry: BarcoConfigEntry) -> None
         return
     registry = dr.async_get(hass)
     device = registry.async_get(device_id)
-    connection = (dr.CONNECTION_NETWORK_MAC, mac)
-    if not isinstance(device, dr.DeviceEntry) or connection in device.connections:
+    if not isinstance(device, dr.DeviceEntry):
+        return
+    # A projector has one network card: a MAC address learned earlier, for a
+    # projector since replaced at the same entry, is replaced rather than kept.
+    connections = {
+        connection
+        for connection in device.connections
+        if connection[0] != dr.CONNECTION_NETWORK_MAC
+    } | {(dr.CONNECTION_NETWORK_MAC, mac)}
+    if connections == device.connections:
         return
     try:
         # Home Assistant 2026.12 deprecated merge_connections: pass the full set.
-        registry.async_update_device(
-            device_id, new_connections=set(device.connections) | {connection}
-        )
+        registry.async_update_device(device_id, new_connections=connections)
     except dr.DeviceConnectionCollisionError:
         # The error names the other device and the address; neither belongs in a log
         # that may end up in an issue report.
@@ -262,6 +275,17 @@ def async_link_mac_address(hass: HomeAssistant, entry: BarcoConfigEntry) -> None
             "Assistant, so it is not shown on the projector device",
             entry.title,
         )
+
+
+@callback
+def _async_remove_media_block_device(hass: HomeAssistant, entry: BarcoConfigEntry) -> None:
+    """Remove the ICMP device, with its entities, once the ICMP option is off."""
+    registry = dr.async_get(hass)
+    identifier = (DOMAIN, f"{entry.entry_id}_icmp")
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        if identifier in device.identifiers:
+            _LOGGER.debug("Removing the ICMP device of %s, the option is off", entry.title)
+            registry.async_remove_device(device.id)
 
 
 @callback

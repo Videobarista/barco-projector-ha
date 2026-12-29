@@ -39,6 +39,18 @@
           "media_block_host": "Leave empty to use the projector address, or enter the address of one of the ICMP LAN ports.",
           "media_block_port": "Automation over IP port, 43748 unless it was changed on the ICMP."
         }
+      },
+      "reconfigure": {
+        "title": "Change the projector address",
+        "description": "Change the address or control port of this projector. The new address is tested before it is saved.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the projector controller.",
+          "port": "Barco control port: 43728 for series 2 (DP2K, DP4K), 43680 for series 1."
+        }
       }
     },
     "error": {
@@ -49,7 +61,8 @@
     "abort": {
       "already_configured": "This projector is already configured.",
       "already_in_progress": "This projector is already being set up.",
-      "not_barco_projector": "This device does not answer the Barco projector protocol. Barco uses the same network addresses for other products, such as ClickShare."
+      "not_barco_projector": "This device does not answer the Barco projector protocol. Barco uses the same network addresses for other products, such as ClickShare.",
+      "reconfigure_successful": "The projector address was changed."
     }
   },
   "options": {
@@ -255,6 +268,62 @@
           "description": "Output list, for example 1=Up,2=Down,3=Down."
         }
       }
+    }
+  },
+  "exceptions": {
+    "turn_on_failed": {
+      "message": "Turning the projector on failed: {error}"
+    },
+    "turn_off_failed": {
+      "message": "Turning the projector off failed: {error}"
+    },
+    "macro_invalid": {
+      "message": "Macro \"{macro}\" cannot be sent: {error}"
+    },
+    "macro_failed": {
+      "message": "Macro \"{macro}\" failed: {error}"
+    },
+    "raw_invalid": {
+      "message": "The raw command cannot be sent: {error}"
+    },
+    "raw_failed": {
+      "message": "The raw command failed: {error}"
+    },
+    "automation_invalid": {
+      "message": "The automation command cannot be sent: {error}"
+    },
+    "automation_failed": {
+      "message": "The automation command failed: {error}"
+    },
+    "gpio_invalid": {
+      "message": "The GPIO outputs cannot be set: {error}"
+    },
+    "gpio_failed": {
+      "message": "The GPIO command failed: {error}"
+    },
+    "lens_failed": {
+      "message": "The lens command failed: {error}"
+    },
+    "dowser_failed": {
+      "message": "Moving the dowser failed: {error}"
+    },
+    "sleep_failed": {
+      "message": "Changing sleep mode failed: {error}"
+    },
+    "icmp_command_failed": {
+      "message": "ICMP command \"{action}\" failed: {error}"
+    },
+    "icmp_only": {
+      "message": "The {action} action only works on the ICMP media player."
+    },
+    "projector_only": {
+      "message": "The {action} action only works on the projector media player."
+    },
+    "not_answered_yet": {
+      "message": "The projector has not answered yet: {error}"
+    },
+    "unexpected_answer": {
+      "message": "The projector sent an unexpected answer: {error}"
     }
   }
 }

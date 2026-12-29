@@ -7,8 +7,8 @@
 [![Tests](https://github.com/Videobarista/barco-projector-ha/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Videobarista/barco-projector-ha/actions/workflows/tests.yml)
 
 [![HACS custom](https://img.shields.io/badge/HACS-custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
-[![Quality scale: Bronze (aligned)](https://img.shields.io/badge/quality%20scale-bronze%20(aligned)-cd7f32.svg)](https://developers.home-assistant.io/docs/core/integration-quality-scale/)
-[![Home Assistant 2025.10+](https://img.shields.io/badge/Home%20Assistant-2025.10%2B-41BDF5.svg)](https://www.home-assistant.io)
+[![Quality scale: Gold (aligned)](https://img.shields.io/badge/quality%20scale-Gold%20(aligned)-ffd700.svg)](#quality-scale)
+[![Home Assistant 2026.9+](https://img.shields.io/badge/Home%20Assistant-2026.9%2B-41BDF5.svg)](https://www.home-assistant.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Release](https://img.shields.io/github/v/release/Videobarista/barco-projector-ha?display_name=tag)](https://github.com/Videobarista/barco-projector-ha/releases)
@@ -26,6 +26,32 @@ If the projector holds a Barco **ICMP** or **ICMP-X**, the player can be control
 second device through the "Automation over IP" protocol. An IMB, IMS or any other media
 block is simply left alone; projector control works the same either way.
 
+## Supported devices
+
+| Device | Status |
+| --- | --- |
+| Barco DP2K-6E (series 2) | Tested: lamp, dowser, macros, error counters, lens |
+| Barco DP2K-10S with ICMP (series 2) | Tested: projector control plus the ICMP player |
+| Other series 2 projectors (DP2K, DP4K) | Expected to work: they speak the same protocol on port 43728 |
+| Series 1 projectors (DP90, DP100, DP1200, DP1500, DP2000, DP3000) | Expected to work on port 43680; the error counters are skipped, as series 1 does not have them |
+| Barco ICMP and ICMP-X | Supported as a second device, for player control |
+| Barco Residential Freya+ (series 4) | Reported by a user to work for the basics |
+| IMB, IMS and media blocks of other makers | Left alone; the projector is controlled as usual |
+
+Optional commands, such as the error counters or sleep mode, are tried on each projector.
+The entities of commands a projector does not answer are left out automatically.
+
+## Use cases
+
+- **Run a show from Home Assistant.** One script ignites the lamp, runs the macro for the
+  format, opens the dowser and starts the scheduled show on the ICMP.
+- **Close up at night.** An automation switches the lamp off at closing time when nobody
+  did, which saves lamp hours.
+- **Keep an eye on the booth.** The connectivity sensor and the error, warning and
+  notification counters turn into notifications on your phone.
+- **Home cinema.** A "movie night" scene picks the input macro and the format together with
+  the lights and the sound processor.
+
 ## Status feedback
 
 Worth being precise about, because the two protocols are not equal:
@@ -37,6 +63,18 @@ Worth being precise about, because the two protocols are not equal:
   the scope section of Barco's own specification. The ICMP media player and its switches are
   therefore optimistic: they show what was last sent. Acknowledgement is enabled on the
   socket, but an ACK only confirms that a command was parsed.
+
+## How the data is updated
+
+- **The projector is polled** every 30 seconds by default (10 to 600 in the options). Each
+  poll reads the lamp, the dowser, the last macro, the error counters and sleep mode. The
+  macro list is read again every 20 polls.
+- **After a command** the projector is polled again after 2, 10, 30 and 60 seconds, because
+  it needs time to ignite the lamp or to move the dowser.
+- **The ICMP is not polled**: Automation over IP has no read commands, so its entities show
+  what was last sent.
+- **New projectors** are looked for every 15 minutes with the discovery broadcast, once at
+  least one projector is set up.
 
 ## When the projector is switched off
 
@@ -102,8 +140,8 @@ raises an error that says so.
 | Action | Target | What it does |
 | --- | --- | --- |
 | `barco_projector.execute_macro` | projector or ICMP media player | Runs a macro by name. Through the ICMP it is relayed to the projector. |
-| `barco_projector.send_raw` | projector media player | Sends any Barco command; framing, escaping and checksum are handled. |
-| `barco_projector.send_automation` | ICMP media player | Sends a raw Automation over IP command. |
+| `barco_projector.send_raw` | projector media player | Sends any Barco command; framing, escaping and checksum are handled. Administrators only. |
+| `barco_projector.send_automation` | ICMP media player | Sends a raw Automation over IP command. Administrators only. |
 | `barco_projector.gpio_pulse` | ICMP media player | Pulses one of the ICMP GPIO outputs. |
 | `barco_projector.gpio_set` | ICMP media player | Sets one or more ICMP GPIO outputs. |
 
@@ -177,13 +215,34 @@ device simply shows no MAC address.
 
 ## Configuration
 
-- **Host**: IP address of the projector controller. On series 1 projectors this is the main
-  controller address, not the Texas Instruments front end.
-- **Port**: `43728` for series 2 (DP2K, DP4K), `43680` for series 1.
-- **Media block**: `Barco ICMP or ICMP-X` adds the player device. Its host defaults to the
-  projector address; an ICMP LAN port can be used instead.
-- **Poll interval** (options): 30 seconds by default. The Barco protocol is blocking - one
-  request at a time - so do not go below 10 seconds.
+The setup form asks for:
+
+| Field | Description |
+| --- | --- |
+| Name | Name of the device in Home Assistant, for example the screen it projects on. |
+| Host | IP address or hostname of the projector controller. On series 1 projectors this is the main controller address, not the Texas Instruments front end. |
+| Port | `43728` for series 2 (DP2K, DP4K), `43680` for series 1. |
+| Media block | `Barco ICMP or ICMP-X` adds the player device; `None` leaves any media block alone. |
+| ICMP host | Only with the ICMP. Leave empty to use the projector address, or enter the address of an ICMP LAN port. |
+| ICMP port | Only with the ICMP. `43748` unless it was changed on the ICMP. |
+
+The projector is tested before it is added, and so is the ICMP.
+
+### Options
+
+Open the integration and choose **Configure** to change:
+
+| Option | Description |
+| --- | --- |
+| Poll interval | Seconds between polls, 30 by default, 10 to 600. The Barco protocol is blocking, one request at a time, so do not go below 10 seconds. |
+| Media block | Switch the ICMP on or off. Switching it off removes the ICMP device and its entities. |
+| ICMP host, ICMP port | As in the setup form. The ICMP is tested before the options are saved. |
+
+### Changing the address
+
+When the projector got another IP address or port, open the menu (three dots) next to the
+projector entry and choose **Reconfigure**. The new address is tested before it is saved, and
+the entities, history and dashboards stay as they are.
 
 ## Known limitations
 
@@ -200,6 +259,8 @@ device simply shows no MAC address.
 - Discovery is a broadcast to port 0xA001, and DHCP requests stay in their own segment too,
   so neither crosses VLANs or reaches a projector behind a router. On a segmented network,
   enter the address by hand.
+- A series 4 projector in Eco standby, such as a Freya, stops answering on the network.
+  Waking it takes Wake-on-LAN, which the integration does not send.
 - A projector stops answering for several seconds while the lamp ignites. The read timeout
   is 15 seconds and a timed-out request is retried once on a fresh connection.
 - Barco's documentation contains one example frame with a miscalculated checksum (lamp write
@@ -239,7 +300,9 @@ What the integration itself does:
   are redacted.
 
 The `send_raw` and `send_automation` actions can send any command the projector or the ICMP
-knows, including settings. Every Home Assistant user who can run actions can use them.
+knows, including settings. Only Home Assistant administrators can run them; other users get
+an "Unauthorized" error. The other actions, such as running a macro, are open to every user
+who can control the projector.
 
 Suggested firewall rules for the projector's network segment:
 
@@ -255,6 +318,88 @@ Suggested firewall rules for the projector's network segment:
 Give the projector a fixed IP address, and switch off services on the projector you do not
 use, such as a web interface, SNMP or FTP on the media server. A port scan shows what is open.
 Discovery does not cross network segments; enter the address by hand in that case.
+
+## Examples
+
+Start a show: ignite the lamp, pick the format, wait for the lamp and open the dowser.
+
+```yaml
+script:
+  start_show:
+    alias: Start show
+    sequence:
+      - action: media_player.turn_on
+        target:
+          entity_id: media_player.dp2k_6e
+      - action: barco_projector.execute_macro
+        target:
+          entity_id: media_player.dp2k_6e
+        data:
+          macro: "DCI 239"
+      - wait_template: "{{ is_state('binary_sensor.dp2k_6e_lamp', 'on') }}"
+        timeout: "00:01:00"
+      - action: switch.turn_on
+        target:
+          entity_id: switch.dp2k_6e_dowser
+```
+
+Switch the lamp off at closing time when it is still on.
+
+```yaml
+automation:
+  - alias: Projector lamp off at night
+    triggers:
+      - trigger: time
+        at: "01:00:00"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.dp2k_6e_lamp
+        state: "on"
+    actions:
+      - action: media_player.turn_off
+        target:
+          entity_id: media_player.dp2k_6e
+```
+
+Get a notification when the projector reports a new error.
+
+```yaml
+automation:
+  - alias: Projector error
+    triggers:
+      - trigger: state
+        entity_id: sensor.dp2k_6e_errors
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.to_state.state | int(0) > trigger.from_state.state | int(0) }}"
+    actions:
+      - action: notify.notify
+        data:
+          message: "The projector reports {{ trigger.to_state.state }} error(s)."
+```
+
+## Troubleshooting
+
+- **The entry keeps "Retrying setup".** The projector has never answered. Check the address
+  and the port (43728 for series 2, 43680 for series 1), and that Home Assistant can reach
+  that port; a firewall between the networks is the usual cause.
+- **All entities are unavailable.** The projector does not answer, usually because it is
+  switched off at the mains. The connectivity sensor shows the outage and "Last seen" the
+  last answer. When the address changed, use **Reconfigure**.
+- **The projector is not discovered.** The broadcast and DHCP do not cross VLANs or routers,
+  and a projector with a fixed IP address sends no DHCP requests. Enter the address by hand.
+- **The ICMP option cannot be saved.** The ICMP did not answer on port 43748, which is what a
+  projector without an ICMP does. Check the ICMP host and port.
+- **A macro is missing from the list.** Only macros bound to keypad buttons 1 to 32 are read.
+  Run others by name with `barco_projector.execute_macro`.
+- **There is no sleep mode switch, or no error counters.** The projector does not report them;
+  the entities are left out on purpose.
+- **`send_raw` or `send_automation` says "Unauthorized".** These actions are for
+  administrators only; see [Security](#security).
+- **Something else.** Enable debug logging on the integration page and reproduce the problem:
+  the log shows every frame sent to and received from the projector. Download the
+  diagnostics too; the address, MAC address and name are redacted, so it can be attached to an
+  [issue](https://github.com/Videobarista/barco-projector-ha/issues).
 
 ## Removal
 
@@ -277,20 +422,22 @@ allowed to distribute.
 
 ## Quality scale
 
-This integration is aligned with the **Bronze** tier of the
-[Home Assistant integration quality scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/).
+**Quality scale: Gold (aligned).** The integration follows the Bronze, Silver and Gold rules
+of the [Home Assistant integration quality scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/).
 Home Assistant only grades integrations that ship with Home Assistant itself, so this is a
-self-assessment, not an official rating. The status per rule is recorded in
+self-assessment, not an official rating. The status per rule, with the reason for every
+exemption, is recorded in
 [`quality_scale.yaml`](custom_components/barco_projector/quality_scale.yaml).
 
 ## Development
 
-The tests use [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component)
-and run on every push. To run them locally (Python 3.14):
+The tests use Home Assistant's own test package, `pytest-homeassistant`, on the same
+version as Home Assistant, and run on every push. The run fails when less than 95% of the
+integration is covered. To run them locally (Python 3.14):
 
 ```bash
 pip install -r requirements_test.txt
-pytest --cov --cov-report=term-missing
+pytest --cov=custom_components.barco_projector --cov-report=term-missing
 ```
 
 ## License

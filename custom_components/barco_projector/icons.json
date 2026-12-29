@@ -1,0 +1,139 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "lamp": {
+        "default": "mdi:lightbulb-off-outline",
+        "state": {
+          "on": "mdi:lightbulb-on"
+        }
+      }
+    },
+    "button": {
+      "lens_focus_near": {
+        "default": "mdi:image-filter-center-focus-weak"
+      },
+      "lens_focus_far": {
+        "default": "mdi:image-filter-center-focus-strong"
+      },
+      "lens_zoom_in": {
+        "default": "mdi:magnify-plus"
+      },
+      "lens_zoom_out": {
+        "default": "mdi:magnify-minus"
+      },
+      "lens_shift_up": {
+        "default": "mdi:arrow-up"
+      },
+      "lens_shift_down": {
+        "default": "mdi:arrow-down"
+      },
+      "lens_shift_left": {
+        "default": "mdi:arrow-left"
+      },
+      "lens_shift_right": {
+        "default": "mdi:arrow-right"
+      },
+      "icmp_play_scheduled_show": {
+        "default": "mdi:calendar-play"
+      },
+      "icmp_emergency_stop": {
+        "default": "mdi:stop-circle"
+      },
+      "icmp_jump_to_clip_end": {
+        "default": "mdi:skip-forward"
+      },
+      "icmp_recover": {
+        "default": "mdi:backup-restore"
+      },
+      "icmp_recover_and_play": {
+        "default": "mdi:play-protected-content"
+      },
+      "icmp_ignore_recovery": {
+        "default": "mdi:close-circle-outline"
+      },
+      "icmp_clear": {
+        "default": "mdi:eraser"
+      }
+    },
+    "media_player": {
+      "projector": {
+        "default": "mdi:projector",
+        "state": {
+          "off": "mdi:projector-off"
+        }
+      },
+      "icmp_player": {
+        "default": "mdi:movie-open-play"
+      }
+    },
+    "select": {
+      "macro": {
+        "default": "mdi:script-text-play"
+      }
+    },
+    "sensor": {
+      "last_macro": {
+        "default": "mdi:script-text-play"
+      },
+      "dowser_state": {
+        "default": "mdi:camera-iris",
+        "state": {
+          "closed": "mdi:circle",
+          "undetermined": "mdi:help-circle-outline"
+        }
+      },
+      "errors": {
+        "default": "mdi:alert-circle"
+      },
+      "warnings": {
+        "default": "mdi:alert"
+      },
+      "notifications": {
+        "default": "mdi:information"
+      },
+      "ip_address": {
+        "default": "mdi:ip-network"
+      }
+    },
+    "switch": {
+      "dowser": {
+        "default": "mdi:camera-iris",
+        "state": {
+          "off": "mdi:circle"
+        }
+      },
+      "sleep_mode": {
+        "default": "mdi:sleep-off",
+        "state": {
+          "on": "mdi:sleep"
+        }
+      },
+      "icmp_schedule": {
+        "default": "mdi:calendar-clock"
+      },
+      "icmp_repeat": {
+        "default": "mdi:repeat-off",
+        "state": {
+          "on": "mdi:repeat"
+        }
+      }
+    }
+  },
+  "services": {
+    "execute_macro": {
+      "service": "mdi:script-text-play"
+    },
+    "send_raw": {
+      "service": "mdi:console"
+    },
+    "send_automation": {
+      "service": "mdi:console-line"
+    },
+    "gpio_pulse": {
+      "service": "mdi:pulse"
+    },
+    "gpio_set": {
+      "service": "mdi:electric-switch"
+    }
+  }
+}

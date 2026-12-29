@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.barco_projector.const import DISCOVERY_INTERVAL, DOMAIN
+from custom_components.barco_projector.const import (
+    CONF_MEDIA_BLOCK,
+    DISCOVERY_INTERVAL,
+    DOMAIN,
+    MEDIA_BLOCK_NONE,
+)
 from custom_components.barco_projector.coordinator import storage_key
 from custom_components.barco_projector.diagnostics import async_get_config_entry_diagnostics
 from custom_components.barco_projector.discovery import DiscoveredProjector
+from custom_components.barco_projector.protocol import BarcoProtocolError
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntryState
 from homeassistant.const import (
@@ -30,6 +37,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
+    ENTRY_DATA,
     ENTRY_ID,
     HOST,
     ICMP_ENTRY_DATA,
@@ -337,7 +345,7 @@ async def test_command_while_offline(
     """A command that cannot reach the projector raises a readable error."""
     await _setup(hass, mock_config_entry)
     projector.online = False
-    with pytest.raises(HomeAssistantError, match="Setting the dowser failed"):
+    with pytest.raises(HomeAssistantError, match="Moving the dowser failed"):
         await hass.services.async_call(
             "switch",
             "turn_on",
@@ -692,3 +700,128 @@ async def test_diagnostics_redact_mac_address(
     await hass.async_block_till_done()
     diagnostics = await async_get_config_entry_diagnostics(hass, mock_config_entry)
     assert diagnostics["entry"]["data"][CONF_MAC] == REDACTED
+
+
+async def test_icmp_device_removed_with_the_option(
+    hass: HomeAssistant, projector: FakeProjector, icmp: FakeIcmp
+) -> None:
+    """Switching the ICMP option off removes the ICMP device and its entities."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="DP2K-6E", entry_id=ENTRY_ID, data=dict(ICMP_ENTRY_DATA)
+    )
+    await _setup(hass, entry)
+    registry = dr.async_get(hass)
+    icmp_id = (DOMAIN, f"{ENTRY_ID}_icmp")
+    assert registry.async_get_device_by_identifier(icmp_id, ENTRY_ID) is not None
+    assert _exists(hass, "button", "icmp_clear")
+
+    hass.config_entries.async_update_entry(entry, options={CONF_MEDIA_BLOCK: MEDIA_BLOCK_NONE})
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert registry.async_get_device_by_identifier(icmp_id, ENTRY_ID) is None
+    assert not _exists(hass, "button", "icmp_clear")
+    assert registry.async_get_device_by_identifier((DOMAIN, ENTRY_ID), ENTRY_ID) is not None
+
+
+async def test_mac_address_replaced(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A projector has one network card, so a new MAC address replaces the old one."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    new_mac = "00:0d:0a:65:43:21"
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: new_mac}
+    )
+    await hass.async_block_till_done()
+    connections = _projector_device(hass).connections
+    assert (dr.CONNECTION_NETWORK_MAC, new_mac) in connections
+    assert (dr.CONNECTION_NETWORK_MAC, MAC) not in connections
+
+
+async def test_mac_address_owned_by_another_device(
+    hass: HomeAssistant,
+    projector: FakeProjector,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A MAC address another device holds is left off, without failing the setup."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_MAC: MAC}
+    )
+    with patch.object(
+        dr.DeviceRegistry,
+        "async_update_device",
+        side_effect=dr.DeviceConnectionCollisionError(
+            {(dr.CONNECTION_NETWORK_MAC, MAC)}, SimpleNamespace(id="router")
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "already registered to another device" in caplog.text
+    assert MAC not in caplog.text
+
+
+async def test_background_discovery_knows_hostnames(
+    hass: HomeAssistant, projector: FakeProjector, background_lookups: SimpleNamespace
+) -> None:
+    """A projector set up by hostname is not offered again under its IP address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="DP2K-6E",
+        entry_id=ENTRY_ID,
+        data={**ENTRY_DATA, "host": "dp2k-6e.local"},
+    )
+    background_lookups.discover.return_value = [DiscoveredProjector(host="192.0.2.30")]
+    with patch("custom_components.barco_projector.async_resolve_host", return_value="192.0.2.30"):
+        await _setup(hass, entry)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
+
+
+async def test_follow_up_polls_after_a_command(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """After a command the projector is polled again, so the new state shows quickly."""
+    await _setup(hass, mock_config_entry)
+    await hass.services.async_call(
+        "media_player",
+        "turn_on",
+        {ATTR_ENTITY_ID: _entity_id(hass, "media_player", "projector")},
+        blocking=True,
+    )
+    projector.lamp = True
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await hass.async_block_till_done()
+    assert _state(hass, "binary_sensor", "lamp") == STATE_ON
+
+
+async def test_unexpected_answer(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A malformed answer fails the poll with a translated message."""
+    await _setup(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data.coordinator
+    with patch.object(projector, "async_get_lamp", side_effect=BarcoProtocolError("garbage")):
+        await _refresh(hass, mock_config_entry)
+    assert not coordinator.last_update_success
+    assert str(coordinator.last_exception) == "The projector sent an unexpected answer: garbage"
+    assert _state(hass, "binary_sensor", "lamp") == STATE_UNAVAILABLE
+
+
+async def test_never_answered_message(
+    hass: HomeAssistant, projector: FakeProjector, mock_config_entry: MockConfigEntry
+) -> None:
+    """A projector that never answered keeps the entry waiting with a clear reason."""
+    projector.online = False
+    await _setup(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.reason is not None
+    assert "has not answered yet" in mock_config_entry.reason

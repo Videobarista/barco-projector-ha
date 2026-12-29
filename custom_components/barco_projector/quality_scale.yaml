@@ -2,7 +2,7 @@
 # https://developers.home-assistant.io/docs/core/integration-quality-scale/
 #
 # Custom integrations are not graded by Home Assistant; this file records how the
-# integration aligns with the Bronze tier. Higher tiers are not claimed.
+# integration aligns with the Bronze, Silver and Gold tiers. Platinum is not claimed.
 rules:
   # Bronze
   action-setup:
@@ -47,3 +47,83 @@ rules:
       until it answers again; only one that has never answered keeps the entry waiting
       (ConfigEntryNotReady).
   unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: done
+    comment: >-
+      Every action raises a translated HomeAssistantError when the projector or the ICMP
+      does not take it, and a ServiceValidationError for input refused before sending.
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: done
+    comment: The options are described in the README under "Options".
+  docs-installation-parameters:
+    status: done
+    comment: The setup fields are described in the README under "Configuration".
+  entity-unavailable:
+    status: done
+    comment: >-
+      Projector entities go unavailable while the projector does not answer; the
+      connectivity, IP address and last seen sensors stay available to report it. The
+      ICMP entities go unavailable when a command to the ICMP fails.
+  integration-owner: done
+  log-when-unavailable:
+    status: done
+    comment: One info line when the projector stops answering and one when it returns.
+  parallel-updates:
+    status: done
+    comment: >-
+      0 for the sensor platforms, which only read coordinator data; 1 for the platforms
+      that send commands, as the protocol takes one request at a time.
+  reauthentication-flow:
+    status: exempt
+    comment: The Barco protocol and Automation over IP have no credentials.
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery:
+    status: done
+    comment: >-
+      DHCP discovery on the Barco MAC address ranges (checked against the projector
+      protocol, as Barco uses them for other products too), plus the Barco discovery
+      broadcast while the integration is loaded.
+  discovery-update-info:
+    status: done
+    comment: >-
+      A configured projector found through DHCP on a new IP address is followed, after
+      the projector answers there. An address entered as a hostname is kept.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: >-
+      Each entry is one projector. The ICMP inside it is not discovered at runtime: it is
+      switched on or off in the options, which reloads the entry.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default:
+    status: done
+    comment: The last seen sensor changes on every poll and is disabled by default.
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow:
+    status: done
+    comment: The address and control port can be changed; the new address is tested first.
+  repair-issues:
+    status: exempt
+    comment: >-
+      There is nothing for the user to repair. A projector that does not answer is
+      usually switched off, which is a normal state shown by the connectivity sensor,
+      and every setting that can be wrong is fixed through the reconfigure or options flow.
+  stale-devices:
+    status: done
+    comment: The ICMP device and its entities are removed when the ICMP option is switched off.
